@@ -242,6 +242,18 @@ mod proofs {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn expression_lengths_stop_at_the_longest_recognized_declaration() {
+        for (length, supported) in [(0, true), (17, true), (18, false), (usize::MAX, false)] {
+            assert_eq!(
+                super::supported_license_expression_length(length),
+                supported,
+                "{length}"
+            );
+        }
+        assert_eq!("MIT OR Apache-2.0".len(), 17);
+    }
+
+    #[test]
     fn every_license_asset_state_meets_the_specification() {
         super::proofs::spec_generation(super::LicenseAssets::Generated);
         for [mit_matches, apache_matches] in crate::domain::flags() {
