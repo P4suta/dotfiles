@@ -53,6 +53,26 @@ mod tests {
     }
 
     #[test]
+    fn only_a_detailed_report_below_the_exact_length_needs_review() {
+        for (detailed, characters, expected) in [
+            (true, 0, true),
+            (true, 14_999, true),
+            (true, 15_000, false),
+            (true, 15_001, false),
+            (true, usize::MAX, false),
+            (false, 0, false),
+            (false, 14_999, false),
+            (false, 15_000, false),
+        ] {
+            assert_eq!(
+                report_length_review(detailed, characters),
+                expected,
+                "detailed={detailed} characters={characters}"
+            );
+        }
+    }
+
+    #[test]
     fn genre_and_provenance_preserve_intentional_voice() {
         assert!(marker_review(true, true, Context::Authored, true));
         assert!(!marker_review(true, false, Context::Authored, true));
