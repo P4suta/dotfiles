@@ -628,11 +628,12 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(16)]
     fn unresolved_variables_never_become_literal_paths() {
-        assert_eq!(resolve_script("$f", &[]), ScriptPath::Unresolved);
-        assert_eq!(
-            resolve_script("$f", &[("f", "x.sh")]),
-            ScriptPath::Literal(String::from("x.sh"))
-        );
+        let unresolved = resolve_script("$f", &[]);
+        let literal = resolve_script("$f", &[("f", "x.sh")]);
+        assert_eq!(unresolved, ScriptPath::Unresolved);
+        assert_eq!(literal, ScriptPath::Literal(String::from("x.sh")));
+        kani::cover!(unresolved == ScriptPath::Unresolved);
+        kani::cover!(literal != ScriptPath::Unresolved);
     }
 
     pub fn spec_script_argument(xargs: bool, input: ScriptInput, inline: bool) {
