@@ -805,8 +805,6 @@ mod tests {
     fn examples_share_one_miri_test() {
         every_input_meets_the_verdict_specification();
         redirects_into_files_are_refused();
-        standard_input_bodies_include_heredocs_and_piped_words();
-        commands_that_send_no_body_have_no_sources();
         a_program_name_drops_its_directory_case_and_suffixes();
         refusals_name_a_next_action();
         the_scanner_reads_quotes_escapes_and_separators_into_tokens();
@@ -817,8 +815,7 @@ mod tests {
         an_assignment_names_a_variable_before_its_equals_sign();
         each_interpreter_runs_inline_only_through_its_own_flags();
         a_command_prefix_is_skipped_only_for_mise_and_the_wrappers();
-        api_and_command_bodies_come_from_every_flag_form();
-        standard_input_takes_the_words_of_every_other_command();
+        only_a_whole_word_brace_separates_commands();
     }
     #[cfg_attr(not(miri), test)]
     fn every_input_meets_the_verdict_specification() {

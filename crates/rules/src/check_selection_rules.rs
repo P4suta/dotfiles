@@ -5,8 +5,9 @@
 //! Only a newer run with the same app, workflow, event, and check name supersedes a run.
 //! A run without that identity supersedes nothing, nothing supersedes it, and its result stays counted.
 
-use alloc::string::String;
-use alloc::vec::Vec;
+extern crate alloc;
+use self::alloc::string::String;
+use self::alloc::vec::Vec;
 
 /// The provider identity of a check suite: its app, and for a workflow its workflow and triggering event.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
