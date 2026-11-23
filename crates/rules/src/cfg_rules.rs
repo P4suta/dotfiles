@@ -279,6 +279,28 @@ mod tests {
     use super::*;
     use alloc::vec::Vec;
 
+    #[test]
+    fn setting_one_position_keeps_every_other_position() {
+        let stack = Stack {
+            known: 0b111,
+            holds: 0b101,
+        };
+        for (value, known, holds) in [
+            (Truth::Unknown, 0b101, 0b101),
+            (Truth::True, 0b111, 0b111),
+            (Truth::False, 0b111, 0b101),
+        ] {
+            let next = stack.with(1, value);
+            assert_eq!((next.known, next.holds), (known, holds), "{value:?}");
+        }
+        let unknown = Stack {
+            known: 0b101,
+            holds: 0b100,
+        }
+        .with(0, Truth::Unknown);
+        assert_eq!((unknown.known, unknown.holds), (0b100, 0b100));
+    }
+
     const ALPHABET: [Step; 9] = [
         Step::Test,
         Step::Kani,
