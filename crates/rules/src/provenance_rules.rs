@@ -209,6 +209,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_phrase_after_a_closed_code_span_starts_where_the_span_ends() {
+        for (text, found) in [
+            ("``code`` as an ai", Some((1, "as an ai"))),
+            ("x ``code`` as an ai", Some((1, "as an ai"))),
+            ("``code as an ai``", None),
+            ("```code`` as an ai", None),
+        ] {
+            assert_eq!(find(text), found, "{text}");
+            assert_eq!(proofs::spec_find(text), found.is_some(), "{text}");
+        }
+    }
+
+    #[test]
     fn provenance_phrases_enumerate_every_short_markdown_prefix() {
         for bytes in crate::domain::words(b"`~\nA ", 3) {
             let prefix = core::str::from_utf8(&bytes).unwrap();
