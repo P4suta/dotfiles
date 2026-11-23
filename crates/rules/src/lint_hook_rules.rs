@@ -89,17 +89,15 @@ pub enum ShellSyntax {
 }
 
 fn position_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut end = start;
     let mut positive = false;
     let mut unknown = false;
-    while let Some(byte) = bytes.get(end) {
+    for (end, byte) in bytes.iter().enumerate().skip(start) {
         match byte {
             b'?' if end == start => unknown = true,
             b'0'..=b'9' if !unknown => positive |= *byte != b'0',
             b':' if positive || unknown => return Some(end + 1),
             _ => return None,
         }
-        end += 1;
     }
     None
 }
