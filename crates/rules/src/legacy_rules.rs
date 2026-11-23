@@ -635,6 +635,42 @@ mod proofs {
     }
 
     #[test]
+    fn each_wrapper_skips_only_its_own_standalone_flags() {
+        for (kind, arguments, expected) in [
+            (WrapperKind::Env, ["-i", "bash"], Some(1)),
+            (WrapperKind::Env, ["--ignore-environment", "bash"], Some(1)),
+            (WrapperKind::Env, ["-n", "bash"], None),
+            (WrapperKind::Env, ["--non-interactive", "bash"], None),
+            (WrapperKind::Sudo, ["-n", "bash"], Some(1)),
+            (WrapperKind::Sudo, ["--non-interactive", "bash"], Some(1)),
+            (WrapperKind::Sudo, ["-i", "bash"], None),
+            (WrapperKind::Sudo, ["--ignore-environment", "bash"], None),
+        ] {
+            assert_eq!(
+                wrapper_prefix(kind, &arguments),
+                expected.map_or(CommandPrefix::Unknown, |start| CommandPrefix::Child {
+                    start
+                }),
+                "{kind:?} {arguments:?}"
+            );
+        }
+        assert_eq!(
+            wrapper_prefix(WrapperKind::Env, &["-i", "-u", "HOME", "bash"]),
+            CommandPrefix::Child { start: 3 }
+        );
+    }
+
+    #[test]
+    fn a_lone_mise_flag_is_terminal_only_as_a_version_or_help_query() {
+        for query in ["-V", "--version", "-h", "--help"] {
+            assert_eq!(mise_prefix(&[query]), CommandPrefix::Terminal, "{query}");
+        }
+        for flag in ["-C", "--cd", "-x", "--unknown"] {
+            assert_eq!(mise_prefix(&[flag]), CommandPrefix::Unknown, "{flag}");
+        }
+    }
+
+    #[test]
     fn mise_exec_options_preserve_the_child_suffix() {
         for choice in 0..8 {
             for position in 0..3 {
