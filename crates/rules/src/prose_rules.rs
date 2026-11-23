@@ -620,6 +620,63 @@ mod proofs {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_line_is_structural_only_when_its_whole_shape_matches() {
+        use super::{Line, classify};
+        for line in [
+            "{{ partial",
+            "partial }}",
+            "#hashtag text",
+            "**Note** this applies.",
+            "__init__ is special",
+            "Text ends **bold**",
+        ] {
+            assert_eq!(classify(line), Line::Prose, "{line}");
+        }
+    }
+
+    #[test]
+    fn each_layout_violation_carries_its_own_message() {
+        use super::{LayoutViolation, MULTIPLE_SENTENCES, WRAPPED_SENTENCE};
+        assert_eq!(
+            LayoutViolation::MultipleSentences.message(),
+            MULTIPLE_SENTENCES
+        );
+        assert_eq!(LayoutViolation::WrappedSentence.message(), WRAPPED_SENTENCE);
+    }
+
+    #[test]
+    fn only_an_indented_line_after_a_list_item_continues_the_item() {
+        use super::{LayoutFinding, LayoutViolation, sentence_lines};
+        assert_eq!(
+            sentence_lines("- First item\n  continues here\n  and ends here"),
+            []
+        );
+        assert_eq!(
+            sentence_lines("First line\n  second line"),
+            [LayoutFinding {
+                line: 1,
+                column: 1,
+                violation: LayoutViolation::WrappedSentence,
+            }]
+        );
+    }
+
+    #[test]
+    fn sentence_starts_name_the_one_based_column_of_each_next_sentence() {
+        for (line, expected) in [
+            ("One. Two", &[6][..]),
+            ("One.  Two", &[7]),
+            ("One. (Two) three.", &[6]),
+            ("Wait! Now? Yes.", &[7, 12]),
+            ("一。二。", &[3]),
+            ("一。 二", &[4]),
+            ("One.", &[]),
+        ] {
+            assert_eq!(super::sentence_starts(line), expected, "{line}");
+        }
+    }
+
+    #[test]
     fn only_structured_coauthor_records_are_metadata() {
         for (line, expected) in [
             ("Co-authored-by: A. Human <a@example.com>", true),
@@ -635,6 +692,8 @@ mod tests {
             ("Co-authored-by: Person <a@example.com> More prose.", false),
             ("Co-authored-by: Person <a@example.com>\n", false),
             ("Co-authored-by: Person <a b@example.com>", false),
+            ("Co-authored-by: A>B <a@example.com>", false),
+            ("Co-authored-by: A<B <a@example.com>", false),
         ] {
             assert_eq!(super::coauthor_trailer(line.as_bytes()), expected, "{line}");
             super::proofs::spec_coauthor_trailer(line.as_bytes());
