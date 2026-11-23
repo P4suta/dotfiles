@@ -51,10 +51,14 @@ pub fn superseded(run: &Run, runs: &[Run]) -> bool {
 /// The check run numbers among `runs` that a newer run of the same check replaces.
 #[must_use]
 pub fn superseded_ids(runs: &[Run]) -> Vec<u64> {
-    runs.iter()
-        .filter(|run| superseded(run, runs))
-        .map(|run| run.id)
-        .collect()
+    // A capacity fixed up front keeps the proof's model of the vector from growing.
+    let mut ids = Vec::with_capacity(runs.len());
+    for run in runs {
+        if superseded(run, runs) {
+            ids.push(run.id);
+        }
+    }
+    ids
 }
 
 #[cfg(test)]
@@ -161,12 +165,15 @@ mod proofs {
         let index: usize = kani::any();
         kani::assume(index < runs.len());
         let run = &runs[index];
-        if superseded(run, &runs) {
+        let marked = superseded(run, &runs);
+        if marked {
             assert!(run.identity.is_some());
             assert!(runs.iter().any(|other| other.identity == run.identity
                 && other.name == run.name
                 && (other.order, other.id) > (run.order, run.id)));
         }
+        kani::cover!(marked);
+        kani::cover!(!marked);
     }
 
     /// The newest run of each identity and check name is never superseded, so the current result always stays counted.
@@ -183,13 +190,36 @@ mod proofs {
                 || (other.order, other.id) <= (run.order, run.id)
         }));
         assert!(!superseded(run, &runs));
+        kani::cover!(
+            run.identity.is_some()
+                && runs.iter().any(|other| other.identity == run.identity
+                    && other.name == run.name
+                    && (other.order, other.id) < (run.order, run.id))
+        );
+        kani::cover!(run.identity.is_none());
+    }
+
+    /// Two values per number keep equal and different identities and orders within the verifier's memory.
+    /// The other proofs cover different check names, so this one fixes the name.
+    fn small_run() -> Run {
+        let identified: bool = kani::any();
+        Run {
+            identity: identified.then(|| Identity {
+                app: kani::any::<bool>().into(),
+                workflow: Some(kani::any::<bool>().into()),
+                event: None,
+            }),
+            name: String::new(),
+            order: kani::any::<bool>().into(),
+            id: kani::any::<bool>().into(),
+        }
     }
 
     /// `superseded_ids` names exactly the runs that `superseded` marks.
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(3)]
     fn superseded_ids_name_exactly_the_superseded_runs() {
-        let runs = [any_run(), any_run()];
+        let runs = [small_run(), small_run()];
         let ids = super::superseded_ids(&runs);
         for run in &runs {
             if superseded(run, &runs) {
@@ -197,5 +227,7 @@ mod proofs {
             }
         }
         assert!(ids.len() <= runs.len());
+        kani::cover!(ids.is_empty());
+        kani::cover!(!ids.is_empty());
     }
 }
