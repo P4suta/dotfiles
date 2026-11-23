@@ -177,6 +177,66 @@ mod proofs {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn every_change_reports_its_first_missing_condition_in_order() {
+        use super::{Change, Cutover, Evidence, Mode, Scope, Verdict};
+        for bits in 0_u8..64 {
+            let bit = |index: u8| bits & (1 << index) != 0;
+            let evidence = Evidence {
+                scope: Scope {
+                    workplace: bit(0),
+                    repository: bit(1),
+                },
+                capacity: bit(2),
+                cutover: Cutover {
+                    destination: bit(3),
+                    consumer: bit(4),
+                },
+                unused: bit(5),
+            };
+            let scope = evidence.scope.workplace && evidence.scope.repository;
+            for change in [
+                Change::Prepare,
+                Change::DisableSourceSync,
+                Change::RetireConsumer,
+                Change::RemoveUnused,
+            ] {
+                assert_eq!(
+                    super::decide(Mode::ReadOnly, change, evidence),
+                    Verdict::ReadOnly
+                );
+                let own = match change {
+                    Change::Prepare => [
+                        (evidence.capacity, Verdict::CapacityExceeded),
+                        (true, Verdict::Allowed),
+                    ],
+                    Change::DisableSourceSync => [
+                        (evidence.cutover.destination, Verdict::DestinationUnverified),
+                        (true, Verdict::Allowed),
+                    ],
+                    Change::RetireConsumer => [
+                        (evidence.cutover.destination, Verdict::DestinationUnverified),
+                        (evidence.cutover.consumer, Verdict::ConsumerUnverified),
+                    ],
+                    Change::RemoveUnused => [
+                        (evidence.unused, Verdict::StillUsed),
+                        (true, Verdict::Allowed),
+                    ],
+                };
+                let expected = [(scope, Verdict::ScopeMismatch)]
+                    .into_iter()
+                    .chain(own)
+                    .find(|&(met, _)| !met)
+                    .map_or(Verdict::Allowed, |(_, verdict)| verdict);
+                assert_eq!(
+                    super::decide(Mode::Apply, change, evidence),
+                    expected,
+                    "{change:?} {evidence:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn distinct_inventories_require_both_matches_and_shared_inventories_require_one_complete_state()
     {
         use super::ConfigInventory::{Distinct, Shared};
