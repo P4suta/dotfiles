@@ -62,8 +62,12 @@ pub fn find(text: &str) -> Option<(usize, &'static str)> {
 /// The first phrase that starts a word outside an inline code span.
 fn in_line(bytes: &[u8]) -> Option<&'static str> {
     let mut code = 0;
-    let mut position = 0;
-    while let Some(&byte) = bytes.get(position) {
+    // The scan visits each byte at most once, so no changed step can keep it from ending.
+    let mut resume = 0;
+    for (position, &byte) in bytes.iter().enumerate() {
+        if position < resume {
+            continue;
+        }
         if byte == b'`' {
             let run = bytes.get(position..).map_or(1, |rest| {
                 rest.iter().take_while(|&&next| next == b'`').count()
@@ -73,7 +77,7 @@ fn in_line(bytes: &[u8]) -> Option<&'static str> {
             } else if run == code {
                 code = 0;
             }
-            position += run;
+            resume = position + run;
             continue;
         }
         let starts_word = position == 0
@@ -88,7 +92,6 @@ fn in_line(bytes: &[u8]) -> Option<&'static str> {
                 return found.copied();
             }
         }
-        position += 1;
     }
     None
 }
