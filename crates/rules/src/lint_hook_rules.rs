@@ -112,10 +112,10 @@ fn located_diagnostic(diagnostic: &str) -> bool {
     let Some(reason) = position_end(bytes, column) else {
         return false;
     };
-    bytes.get(reason) == Some(&b' ')
-        && diagnostic
-            .get(reason + 1..)
-            .is_some_and(|reason| reason.chars().any(|character| !character.is_whitespace()))
+    diagnostic
+        .get(reason..)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .is_some_and(|reason| reason.chars().any(|character| !character.is_whitespace()))
 }
 
 #[must_use]
@@ -439,6 +439,46 @@ mod proofs {
         kani::cover!(biome_source(declared, installed) == BiomeSource::Missing);
         kani::cover!(biome_source(declared, installed) == BiomeSource::Project);
         kani::cover!(biome_source(declared, installed) == BiomeSource::Global);
+    }
+
+    #[test]
+    fn a_located_diagnostic_needs_two_positions_and_a_reason() {
+        for (diagnostic, located) in [
+            ("1:2: unexpected token", true),
+            ("?:?: unexpected token", true),
+            ("10:20: unexpected token", true),
+            ("10:0: unexpected token", false),
+            ("1:2:", false),
+            ("1:2:    ", false),
+            ("1:2:x", false),
+            ("0:0: unexpected token", false),
+            ("1?:2: unexpected token", false),
+            ("?1:2: unexpected token", false),
+            ("1: unexpected token", false),
+        ] {
+            assert_eq!(
+                shell_syntax(Outcome::Findings, diagnostic),
+                if located {
+                    ShellSyntax::Rejected
+                } else {
+                    ShellSyntax::Unavailable
+                },
+                "{diagnostic}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_env_shebang_names_the_first_word_that_is_neither_a_flag_nor_an_assignment() {
+        for line in [
+            "#!/usr/bin/env bash",
+            "#!/usr/bin/env -S bash",
+            "#!/usr/bin/env MODE=check bash",
+            "#!/usr/bin/env -i MODE=check sh -e",
+        ] {
+            assert_eq!(classify("script", line), FileType::Shell, "{line}");
+        }
+        assert_eq!(classify("script", "#!/usr/bin/env -S zsh"), FileType::Zsh);
     }
 
     #[test]
@@ -848,5 +888,44 @@ mod tests {
             bash4_features("declare -Ag values"),
             [BashFeature::AssociativeArray]
         );
+    }
+
+    #[test]
+    fn quotes_escapes_and_comments_decide_which_words_are_commands() {
+        for (line, expected) in [
+            ("echo \\#; mapfile a", true),
+            ("echo 'a#b'; mapfile a", true),
+            ("echo \"a#b\"; mapfile a", true),
+            ("echo \"it's\"; mapfile a", true),
+            ("echo 'a; mapfile b'", false),
+            ("echo \"a; mapfile b\"", false),
+            ("echo ok # ; mapfile a", false),
+            ("command mapfile a", true),
+            ("MODE=1 mapfile a", true),
+        ] {
+            assert_eq!(
+                bash4_features(line).contains(&BashFeature::Mapfile),
+                expected,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_declaration_with_an_associative_flag_declares_an_associative_array() {
+        for line in ["declare x=1", "declare A=1", "declare -a values", "echo -A"] {
+            assert_eq!(bash4_features(line), [], "{line}");
+        }
+        for line in [
+            "local -A values",
+            "typeset -gA values",
+            "readonly -A values",
+        ] {
+            assert_eq!(
+                bash4_features(line),
+                [BashFeature::AssociativeArray],
+                "{line}"
+            );
+        }
     }
 }
