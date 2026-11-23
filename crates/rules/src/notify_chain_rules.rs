@@ -377,17 +377,16 @@ fn encode(command: &Command) -> String {
 pub(crate) mod model {
     use super::*;
 
+    /// Planning and admission ignore the flag, so the model gives every node the same one.
     pub(super) fn link(code: u8) -> Link<u8> {
-        let (kind, flag) = match code % 4 {
-            0 => (Kind::Dotfiles, Flag::Forward),
-            1 => (Kind::App, Flag::Previous),
-            2 => (Kind::Other, Flag::Forward),
-            _ => (Kind::Other, Flag::Previous),
-        };
         Link {
-            kind,
+            kind: match code % 4 {
+                0 => Kind::Dotfiles,
+                1 => Kind::App,
+                _ => Kind::Other,
+            },
             command: code % 4,
-            flag,
+            flag: Flag::Forward,
         }
     }
 
@@ -457,7 +456,7 @@ pub(crate) mod model {
     }
 
     // Every selected chain has this form, so checking these forms proves that a second selection is stable.
-    pub(super) fn idempotent([app, first, second, reversed]: [bool; 4]) -> bool {
+    pub(super) fn idempotent([app, first, second, reversed]: [bool; 4]) -> (bool, usize) {
         let mut nodes = [link(0); 4];
         let mut len = 1;
         if app {
@@ -484,7 +483,7 @@ pub(crate) mod model {
             selected.codes.get(..len),
             nodes.map(|node| node.command).get(..len)
         );
-        app
+        (app, len)
     }
 
     pub fn contract(codes: [u8; 4], count: usize, complete: bool) -> (bool, bool) {
@@ -525,7 +524,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(8)]
     fn bounded_chain_normalization_is_idempotent() {
-        let app = model::idempotent(kani::any());
+        let (app, _) = model::idempotent(kani::any());
         kani::cover!(app);
         kani::cover!(!app);
     }
@@ -578,6 +577,72 @@ mod tests {
     fn wrap(mut outer: Command, flag: &str, inner: &Command) -> Command {
         outer.0.extend([flag.into(), encode(inner)]);
         outer
+    }
+
+    #[test]
+    fn a_notifier_kind_needs_its_executable_name_and_every_fixed_word() {
+        for (words, expected) in [
+            (
+                vec![TOOL, "notifications", "agent", "codex"],
+                Kind::Dotfiles,
+            ),
+            (
+                vec!["dotfiles.exe", "notifications", "agent", "codex"],
+                Kind::Dotfiles,
+            ),
+            (
+                vec!["C:\\bin\\dotfiles.exe", "notifications", "agent", "codex"],
+                Kind::Dotfiles,
+            ),
+            (
+                vec!["mydotfiles", "notifications", "agent", "codex"],
+                Kind::Other,
+            ),
+            (
+                vec!["other", "notifications", "agent", "codex"],
+                Kind::Other,
+            ),
+            (vec![TOOL, "other", "agent", "codex"], Kind::Other),
+            (vec![TOOL, "notifications", "other", "codex"], Kind::Other),
+            (vec![TOOL, "notifications", "agent", "other"], Kind::Other),
+            (vec!["other", "other", "other", "codex"], Kind::Other),
+            (vec!["other", "other", "agent", "codex"], Kind::Other),
+            (vec![APP, "turn-ended"], Kind::App),
+            (vec!["other", "turn-ended"], Kind::Other),
+            (vec![APP, "other"], Kind::Other),
+        ] {
+            assert_eq!(kind(&command(&words)), expected, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn json_words_round_trip_with_spaces_whitespace_and_escaped_slashes() {
+        assert_eq!(encode(&command(&["a b", "c"])), r#"["a b","c"]"#);
+        assert_eq!(
+            decode(" [ \"a b\" ,\t\"c\"\r\n]\n"),
+            Some(command(&["a b", "c"]))
+        );
+        assert_eq!(decode(r#"["a\/b"]"#), Some(command(&["a/b"])));
+    }
+
+    #[test]
+    fn a_command_with_more_arguments_than_the_limit_never_forwards() {
+        let at_limit = command(&["notifier"; MAX_ARGUMENTS]);
+        assert_eq!(super::forwarding(at_limit.clone()), Some(at_limit));
+        let over_limit = command(&["notifier"; MAX_ARGUMENTS + 1]);
+        assert_eq!(super::forwarding(over_limit), None);
+    }
+
+    #[test]
+    fn a_plan_keeps_at_most_the_maximum_depth_of_notifiers() {
+        let links: Vec<Link<u8>> = (0..40)
+            .map(|command| Link {
+                command,
+                kind: Kind::Other,
+                flag: Flag::Forward,
+            })
+            .collect();
+        assert_eq!(plan::<_, 40>(&links).len, MAX_DEPTH);
     }
 
     #[test]
@@ -747,7 +812,20 @@ mod tests {
                     for fourth in 0..4 {
                         for count in 0..=4 {
                             for complete in [false, true] {
-                                model::contract([first, second, third, fourth], count, complete);
+                                let codes = [first, second, third, fourth];
+                                let input = codes.get(..count).unwrap_or(&[]);
+                                let distinct = input
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(index, code)| !input[..index].contains(code));
+                                assert_eq!(
+                                    model::contract(codes, count, complete),
+                                    (
+                                        complete && count > 0 && !input.contains(&0) && distinct,
+                                        input.contains(&1)
+                                    ),
+                                    "{codes:?} {count} {complete}"
+                                );
                             }
                         }
                     }
@@ -758,7 +836,13 @@ mod tests {
             for first in [false, true] {
                 for second in [false, true] {
                     for reversed in [false, true] {
-                        model::idempotent([app, first, second, reversed]);
+                        assert_eq!(
+                            model::idempotent([app, first, second, reversed]),
+                            (
+                                app,
+                                1 + usize::from(app) + usize::from(first) + usize::from(second)
+                            )
+                        );
                     }
                 }
             }
