@@ -474,6 +474,22 @@ mod tests {
     }
 
     #[test]
+    fn only_the_listed_subcommands_read_outside_the_api() {
+        for first in proofs::COMMANDS
+            .into_iter()
+            .filter(|command| *command != "api")
+        {
+            for second in proofs::COMMANDS {
+                assert_eq!(
+                    verdict(&[first, second]) == Verdict::Admit,
+                    READERS.contains(&(first, second)),
+                    "{first} {second}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_command_pair_meets_the_verdict_specification() {
         for first in proofs::COMMANDS {
             for second in proofs::COMMANDS {
