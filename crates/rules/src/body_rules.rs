@@ -76,7 +76,6 @@ pub enum RestArgument {
 #[must_use]
 pub const fn rest_read(state: RestRead, argument: RestArgument) -> RestRead {
     match (state, argument) {
-        (RestRead::Refused, _) | (_, RestArgument::Other) => RestRead::Refused,
         (state, RestArgument::Output) => state,
         (RestRead::Empty, RestArgument::GetMethod) => RestRead::Method,
         (RestRead::Empty, RestArgument::Endpoint) => RestRead::Endpoint,
@@ -387,6 +386,32 @@ mod tests {
                 RestArgument::Other,
             ] {
                 proofs::spec_rest_read(state, argument);
+            }
+        }
+    }
+
+    #[test]
+    fn every_rest_read_transition_reaches_its_listed_state() {
+        use RestArgument::{Endpoint as EndpointArgument, GetMethod, Other, Output};
+        use RestRead::{Complete, Empty, Endpoint, Method, Refused};
+        for (state, [get, endpoint, output, other]) in [
+            (Empty, [Method, Endpoint, Empty, Refused]),
+            (Method, [Refused, Complete, Method, Refused]),
+            (Endpoint, [Complete, Refused, Endpoint, Refused]),
+            (Complete, [Refused, Refused, Complete, Refused]),
+            (Refused, [Refused, Refused, Refused, Refused]),
+        ] {
+            for (argument, expected) in [
+                (GetMethod, get),
+                (EndpointArgument, endpoint),
+                (Output, output),
+                (Other, other),
+            ] {
+                assert_eq!(
+                    rest_read(state, argument),
+                    expected,
+                    "{state:?} {argument:?}"
+                );
             }
         }
     }
