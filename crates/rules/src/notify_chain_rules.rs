@@ -656,15 +656,17 @@ mod tests {
     #[test]
     fn deep_alternating_nesting_collapses_to_two_notifiers() {
         let mut previous = app();
+        let mut inner = encode(&previous).len();
         for depth in 0..21 {
-            let inner = encode(&previous).len();
             previous = if depth % 2 == 0 {
                 wrap(dotfiles(), FORWARD, &previous)
             } else {
                 wrap(app(), PREVIOUS, &previous)
             };
+            let outer = encode(&previous).len();
             // Escaping at most doubles each byte of these words, so a wrap that grows faster escapes plain text.
-            assert!(encode(&previous).len() <= 2 * inner + 256, "depth {depth}");
+            assert!(outer <= 2 * inner + 256, "depth {depth}");
+            inner = outer;
         }
         assert_eq!(
             normalize(previous, TOOL),
