@@ -24,12 +24,16 @@ pub enum Ranking {
 
 #[must_use]
 pub const fn rank(first: i64, second: i64, preference: Preference) -> Ranking {
-    if first == second {
-        Ranking::Equal
-    } else if matches!(preference, Preference::Higher) == (first > second) {
+    let (first_preferred, second_preferred) = match preference {
+        Preference::Higher => (first > second, first < second),
+        Preference::Lower => (first < second, first > second),
+    };
+    if first_preferred {
         Ranking::First
-    } else {
+    } else if second_preferred {
         Ranking::Second
+    } else {
+        Ranking::Equal
     }
 }
 
@@ -277,6 +281,23 @@ mod proofs {
         spec(evidence);
         kani::cover!(may_complete(evidence));
         kani::cover!(!may_complete(evidence));
+    }
+
+    #[test]
+    fn binding_names_the_first_input_from_another_turn() {
+        for request in [false, true] {
+            for draft in [false, true] {
+                for producer in [false, true] {
+                    let expected = match (request, draft, producer) {
+                        (false, _, _) => Binding::OtherRequest,
+                        (true, false, _) => Binding::OtherDraft,
+                        (true, true, false) => Binding::OtherProducer,
+                        (true, true, true) => Binding::Current,
+                    };
+                    assert_eq!(binding(request, draft, producer), expected);
+                }
+            }
+        }
     }
 
     #[test]
