@@ -4,41 +4,63 @@ pub enum Verdict {
     Refuse,
 }
 
+/// Subcommands that only read state.
+const READ_ONLY: [&str; 8] = [
+    "status",
+    "ping",
+    "netcheck",
+    "ip",
+    "whois",
+    "version",
+    "metrics",
+    "bugreport",
+];
+
+/// Children of `debug` that only read state.
+const DEBUG_READ_ONLY: [&str; 20] = [
+    "derp-map",
+    "daemon-goroutines",
+    "daemon-logs",
+    "daemon-bus-events",
+    "daemon-bus-graph",
+    "daemon-bus-queues",
+    "metrics",
+    "env",
+    "stat",
+    "hostinfo",
+    "control-knobs",
+    "prefs",
+    "watch-ipn",
+    "netmap",
+    "via",
+    "peer-endpoint-changes",
+    "resolve",
+    "go-buildinfo",
+    "peer-relay-servers",
+    "statedir",
+];
+
+/// Whether `word` is one of `names`.
+/// Each comparison starts from the name, so the verifier compares a constant number of bytes.
+fn named(word: &str, names: &[&str]) -> bool {
+    names.contains(&word)
+}
+
 /// Only named read-only subcommands may run in an agent shell.
 #[must_use]
 pub fn verdict(arguments: &[&str]) -> Verdict {
-    match arguments {
-        [
-            "status" | "ping" | "netcheck" | "ip" | "whois" | "version" | "metrics" | "bugreport",
-            ..,
-        ]
-        | ["dns" | "lock", "status", ..]
-        | ["exit-node", "list", ..]
-        | [
-            "debug",
-            "derp-map"
-            | "daemon-goroutines"
-            | "daemon-logs"
-            | "daemon-bus-events"
-            | "daemon-bus-graph"
-            | "daemon-bus-queues"
-            | "metrics"
-            | "env"
-            | "stat"
-            | "hostinfo"
-            | "control-knobs"
-            | "prefs"
-            | "watch-ipn"
-            | "netmap"
-            | "via"
-            | "peer-endpoint-changes"
-            | "resolve"
-            | "go-buildinfo"
-            | "peer-relay-servers"
-            | "statedir",
-            ..,
-        ] => Verdict::Admit,
-        _ => Verdict::Refuse,
+    let [command, rest @ ..] = arguments else {
+        return Verdict::Refuse;
+    };
+    let child = |names: &[&str]| rest.first().is_some_and(|child| named(child, names));
+    if named(command, &READ_ONLY)
+        || (named(command, &["dns", "lock"]) && child(&["status"]))
+        || (named(command, &["exit-node"]) && child(&["list"]))
+        || (named(command, &["debug"]) && child(&DEBUG_READ_ONLY))
+    {
+        Verdict::Admit
+    } else {
+        Verdict::Refuse
     }
 }
 
@@ -150,10 +172,13 @@ mod proofs {
     ];
 
     pub fn spec_verdict(arguments: &[&str]) -> bool {
+        // Each comparison starts from the literal, so the verifier compares a constant number of bytes.
+        let is = |name: &str, word: &str| name == word;
+        let child_is = |name: &str| arguments.get(1).is_some_and(|word| is(name, word));
         let expected = match arguments.first() {
-            Some(&"dns" | &"lock") => arguments.get(1) == Some(&"status"),
-            Some(&"exit-node") => arguments.get(1) == Some(&"list"),
-            Some(&"debug") => arguments
+            Some(&word) if is("dns", word) || is("lock", word) => child_is("status"),
+            Some(&word) if is("exit-node", word) => child_is("list"),
+            Some(&word) if is("debug", word) => arguments
                 .get(1)
                 .is_some_and(|word| DEBUG_READ_ONLY.contains(word)),
             Some(word) => READ_ONLY.contains(word),
