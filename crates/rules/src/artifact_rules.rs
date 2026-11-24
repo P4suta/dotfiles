@@ -435,7 +435,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(16)]
-    #[kani::solver(cadical)]
+    #[kani::solver(minisat)]
     fn portable_components_cannot_change_the_archive_destination() {
         let bytes: [u8; COMPONENT_BYTE_LIMIT + 1] = kani::any();
         assert!(u16::try_from(bytes.len()).is_ok());
@@ -483,7 +483,7 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(16)]
-    #[kani::solver(cadical)]
+    #[kani::solver(minisat)]
     fn portable_components_refuse_windows_devices_with_arbitrary_extensions() {
         const DEVICE_FAMILIES: u8 = 24;
         assert!(usize::from(DEVICE_FAMILIES) <= usize::from(u8::MAX) + 1);
