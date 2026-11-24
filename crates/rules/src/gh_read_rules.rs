@@ -452,6 +452,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes an hour over every short word")]
     fn every_short_word_and_long_flag_meets_the_token_specification() {
         for word in crate::domain::words(b"-ihfFXGEgTt=x", 5) {
             proofs::spec_token(&word);

@@ -654,6 +654,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every nesting depth")]
     fn deep_alternating_nesting_collapses_to_two_notifiers() {
         let mut previous = app();
         let mut inner = encode(&previous).len();
