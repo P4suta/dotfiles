@@ -160,6 +160,7 @@ mod proofs {
             length <= MAX_LICENSE_EXPRESSION_BYTES
         );
         kani::cover!(length > MAX_LICENSE_EXPRESSION_BYTES);
+        kani::cover!(length <= MAX_LICENSE_EXPRESSION_BYTES);
     }
 
     pub fn spec_generation(assets: LicenseAssets) {

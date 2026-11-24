@@ -7,8 +7,21 @@ pub const PR_WORKFLOW: &[u8] = b".pr-workflow";
 /// Whether `path`, a repository-relative path with `/` separators, names the local state directory or lies inside it at any depth.
 #[must_use]
 pub fn is_local_state(path: &[u8]) -> bool {
-    path.split(|byte| *byte == b'/')
-        .any(|component| component == PR_WORKFLOW)
+    // How many bytes of the current component match the start of the name, or `None` once one differs.
+    let mut matched = Some(0);
+    for byte in path {
+        if *byte == b'/' {
+            if matched == Some(PR_WORKFLOW.len()) {
+                return true;
+            }
+            matched = Some(0);
+        } else {
+            matched = matched
+                .filter(|count| PR_WORKFLOW.get(*count) == Some(byte))
+                .map(|count| count + 1);
+        }
+    }
+    matched == Some(PR_WORKFLOW.len())
 }
 
 /// The properties Kani proves for every input and the tests check over every input they list.

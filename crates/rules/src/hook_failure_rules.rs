@@ -68,10 +68,14 @@ mod proofs {
     #[kani::unwind(5)]
     fn each_failed_hook_gets_one_summary_with_its_count_and_latest_record() {
         let hooks: [u8; 3] = kani::any();
-        let length: usize = kani::any_where(|length| *length <= hooks.len());
-        let hooks = hooks.get(..length).unwrap_or_default();
-        spec_summarize(hooks);
-        kani::cover!(summarize(hooks).len() == 2 && length == 3);
+        let [first, second, _] = hooks;
+        // Each length takes its own concrete prefix, which keeps the verifier's model small.
+        spec_summarize(&[]);
+        spec_summarize(&[first]);
+        spec_summarize(&[first, second]);
+        spec_summarize(&hooks);
+        kani::cover!(summarize(&hooks).len() == 2);
+        kani::cover!(summarize(&hooks).len() == 1);
     }
 }
 

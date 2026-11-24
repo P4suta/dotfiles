@@ -837,7 +837,7 @@ mod proofs {
 
     #[cfg(kani)]
     #[kani::proof]
-    #[kani::unwind(2)]
+    #[kani::unwind(3)]
     fn spelling_ranges_are_nonempty_and_inside_the_observed_utf8_source() {
         let (start, end, length, positioned, boundaries): (usize, usize, usize, bool, [bool; 2]) = (
             kani::any(),
