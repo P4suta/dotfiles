@@ -49,10 +49,18 @@ fn name_length(bytes: &[u8], start: usize) -> usize {
 
 /// The first unexpanded variable reference in a value: `$name`, `${name}`, or `%NAME%`.
 ///
-/// Kani: proved for inputs up to 4 bytes.
+/// Kani: proved through `marker_range` for every byte string up to 4 bytes.
 #[must_use]
 pub fn marker(value: &str) -> Option<Reference> {
-    let bytes = value.as_bytes();
+    marker_range(value.as_bytes())
+        .and_then(|range| value.get(range))
+        .map(|found| Reference(String::from(found)))
+}
+
+/// Where the first variable reference lies in the bytes of a value, which the verifier checks without UTF-8 validation.
+///
+/// Kani: proved for inputs up to 4 bytes.
+fn marker_range(bytes: &[u8]) -> Option<core::ops::Range<usize>> {
     for (index, &byte) in bytes.iter().enumerate() {
         let name = index + 1;
         let end = match byte {
@@ -70,10 +78,8 @@ pub fn marker(value: &str) -> Option<Reference> {
             }
             _ => None,
         };
-        if let Some(end) = end
-            && let Some(found) = value.get(index..end)
-        {
-            return Some(Reference(String::from(found)));
+        if let Some(end) = end {
+            return Some(index..end);
         }
     }
     None
@@ -84,8 +90,7 @@ pub fn marker(value: &str) -> Option<Reference> {
 mod proofs {
     use super::*;
 
-    fn reference_marker(value: &str) -> Option<&str> {
-        let bytes = value.as_bytes();
+    fn reference_marker(bytes: &[u8]) -> Option<&[u8]> {
         for start in 0..bytes.len() {
             let tail = bytes.get(start..)?;
             let (name, close) = match tail {
@@ -105,36 +110,71 @@ mod proofs {
             let end = name + letters;
             if let Some(close) = close {
                 if tail.get(end) == Some(&close) {
-                    return value.get(start..start + end + 1);
+                    return bytes.get(start..start + end + 1);
                 }
             } else {
-                return value.get(start..start + end);
+                return bytes.get(start..start + end);
             }
         }
         None
     }
 
-    pub fn spec_marker(value: &str) -> bool {
-        let found = marker(value);
-        assert_eq!(
-            found.as_ref().map(Reference::as_str),
-            reference_marker(value)
-        );
+    /// A reference starts and ends with ASCII, so both ends of its range are character boundaries of any string.
+    pub fn spec_marker_range(bytes: &[u8]) -> bool {
+        let found = marker_range(bytes).and_then(|range| bytes.get(range));
+        assert_eq!(found, reference_marker(bytes));
+        if let Some(found) = found {
+            assert!(found.first().is_some_and(u8::is_ascii));
+            assert!(found.last().is_some_and(u8::is_ascii));
+        }
         found.is_some()
     }
 
+    #[cfg(test)]
+    pub fn spec_marker(value: &str) -> bool {
+        let found = marker(value);
+        assert_eq!(
+            found.as_ref().map(|found| found.as_str().as_bytes()),
+            reference_marker(value.as_bytes())
+        );
+        assert_eq!(found.is_some(), spec_marker_range(value.as_bytes()));
+        found.is_some()
+    }
+
+    /// Every byte string, valid UTF-8 or not, meets the specification, and `marker` reads only the bytes of its value.
     #[cfg(kani)]
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(6)]
     fn variable_markers_match_the_byte_specification_through_four_bytes() {
         let bytes: [u8; 4] = kani::any();
-        let length: usize = kani::any();
-        kani::assume(length <= bytes.len());
-        if let Ok(value) = core::str::from_utf8(&bytes[..length]) {
-            let found = spec_marker(value);
+        // Each length takes its own concrete prefix, which keeps the verifier's model small.
+        for length in 0..=bytes.len() {
+            let found = spec_marker_range(&bytes[..length]);
             kani::cover!(found);
             kani::cover!(!found);
         }
+    }
+
+    /// `marker` copies the reference that the bytes of its value hold, which the byte-level proof places on character boundaries.
+    ///
+    /// The values are constants, because UTF-8 validation of symbolic bytes exceeds the proof budget.
+    #[cfg(kani)]
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn a_value_copies_the_reference_its_bytes_hold() {
+        // Each value is its own call, because a loop over an array of strings hides their contents from the verifier.
+        let copies = |value: &str| {
+            let found = marker(value);
+            let range = marker_range(value.as_bytes());
+            assert_eq!(found.is_some(), range.is_some());
+            assert_eq!(
+                found.as_ref().map(|reference| reference.0.as_str()),
+                range.and_then(|range| value.get(range))
+            );
+            found.is_some()
+        };
+        kani::cover!(copies("é${a}"));
+        kani::cover!(!copies("a%"));
     }
 
     /// The verdict never admits a value that still holds a variable reference.
