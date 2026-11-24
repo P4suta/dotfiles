@@ -10,6 +10,12 @@ pub const WRAPPED_SENTENCE: &str = "Write one sentence per line; keep the whole 
 /// The key in lowercase and packed little-endian, so the byte at a symbolic position is a shift rather than a read at a symbolic index.
 const COAUTHOR_KEY: u128 = u128::from_le_bytes(*b"co-authored-by:\0");
 const COAUTHOR_KEY_LENGTH: u32 = 15;
+/// The part of a trailer that a byte belongs to, counted by the parts that the bytes before it completed.
+const KEY_PART: u8 = 0;
+const NAME_PART: u8 = 1;
+const LOCAL_PART: u8 = 2;
+const DOMAIN_PART: u8 = 3;
+const TRAILING_PART: u8 = 4;
 
 /// Recognizes a name-and-email metadata record without asserting its identity.
 /// Each byte updates the state without a branch, so Kani's symbolic execution grows linearly with the line.
@@ -35,10 +41,15 @@ pub fn coauthor_trailer(line: &[u8]) -> bool {
         let at = byte == b'@';
         let control = byte.is_ascii_control();
         let address = byte.is_ascii_graphic() & !open & !close & !at;
-        let (key, name, local, domain, trailing) =
-            (parts == 0, parts == 1, parts == 2, parts == 3, parts == 4);
+        let (key, name, local, domain, trailing) = (
+            parts == KEY_PART,
+            parts == NAME_PART,
+            parts == LOCAL_PART,
+            parts == DOMAIN_PART,
+            parts == TRAILING_PART,
+        );
         let skip = indent & space;
-        let expected = (COAUTHOR_KEY >> (8 * matched)) & 0xFF;
+        let expected = (COAUTHOR_KEY >> (u8::BITS * matched)) & u128::from(u8::MAX);
         let hit = key & (expected == u128::from(byte.to_ascii_lowercase()));
         matched += u32::from(hit);
         let opens = name & open & visible & spaced;
@@ -60,7 +71,7 @@ pub fn coauthor_trailer(line: &[u8]) -> bool {
             + u8::from(separates)
             + u8::from(closes);
     }
-    valid & (parts == 4)
+    valid & (parts == TRAILING_PART)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -218,7 +229,11 @@ pub fn sentence_starts(line: &str) -> Vec<usize> {
         // Only `.`, `!`, `?`, and the UTF-8 of `。`, `！`, and `？` start a terminator, so the scan decodes no other character.
         if !matches!(
             line.as_bytes().get(offset..),
-            Some([b'.' | b'!' | b'?', ..] | [0xE3, 0x80, 0x82, ..] | [0xEF, 0xBC, 0x81 | 0x9F, ..])
+            Some(
+                [b'.' | b'!' | b'?', ..]
+                    | [b'\xE3', b'\x80', b'\x82', ..]
+                    | [b'\xEF', b'\xBC', b'\x81' | b'\x9F', ..]
+            )
         ) {
             continue;
         }
