@@ -1395,6 +1395,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes minutes over every short word")]
     fn single_pass_environment_words_match_their_scanning_reference() {
         const PIECES: [&str; 7] = ["A", "_", "=", "-", "\u{c9}", "1", "x"];
         const NAMES: [&str; 7] = [
@@ -1423,6 +1424,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short argument sequence")]
     fn single_pass_wrapper_prefixes_match_their_scanning_reference() {
         const WORDS: [&str; 18] = [
             "--",
@@ -1457,6 +1459,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short argument sequence")]
     fn single_pass_mise_prefixes_match_their_scanning_reference() {
         const WORDS: [&str; 18] = [
             "",

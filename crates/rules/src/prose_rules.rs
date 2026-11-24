@@ -1108,6 +1108,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short line")]
     fn single_pass_line_decisions_match_their_scanning_reference() {
         const TOKENS: [&str; 42] = [
             "", " ", "\t", "\u{3000}", ".", ". ", "!", "! ", "?", "? ", "。", "！", "？", ")", "’",
@@ -1139,6 +1140,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short record")]
     fn single_pass_coauthor_records_match_their_scanning_reference() {
         const BYTES: [u8; 13] = [
             b' ', b'a', b'A', b'<', b'>', b'@', b'.', b':', b'-', b'\t', 0, 0x7F, 0x80,

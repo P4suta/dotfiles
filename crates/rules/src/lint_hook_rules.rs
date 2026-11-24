@@ -851,6 +851,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes minutes over every short path")]
     fn an_ascii_split_matches_the_last_separator_of_the_standard_library() {
         const TOKENS: [&str; 5] = ["a", ".", "/", "\\", "é"];
         let alphabet: Vec<u8> = (0..).zip(TOKENS).map(|(index, _)| index).collect();
@@ -1111,6 +1112,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short token sequence")]
     fn the_single_scan_finds_the_features_of_the_buffered_scan() {
         const TOKENS: [&str; 21] = [
             "mapfile", "declare", "-A", "x=1", "then", " ", "\u{3000}", "|", "&", ">", "'", "\"",
