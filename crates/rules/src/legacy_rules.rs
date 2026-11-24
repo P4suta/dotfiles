@@ -1226,4 +1226,265 @@ mod tests {
         assert!(reads_stream(&["-l", "-"]));
         assert!(!reads_stream(&["-l", "file"]));
     }
+
+    /// The scanning forms that the single-pass decisions replaced, kept as differential oracles.
+    mod reference {
+        use crate::legacy_rules::{CommandPrefix, EnvironmentRole, EnvironmentWord, WrapperKind};
+
+        #[must_use]
+        pub fn environment_word(word: &str, role: EnvironmentRole) -> EnvironmentWord {
+            let assignment = word.split_once('=');
+            let name = match assignment {
+                Some((name, _))
+                    if !name.is_empty()
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+                {
+                    name
+                }
+                None if role == EnvironmentRole::ExportOperand => word,
+                Some(_) | None => return EnvironmentWord::Other,
+            };
+            if matches!(name, "BASH_ENV" | "ENV" | "ZDOTDIR" | "PWD" | "OLDPWD") {
+                EnvironmentWord::Startup
+            } else if assignment.is_some() {
+                EnvironmentWord::Assignment
+            } else {
+                EnvironmentWord::Other
+            }
+        }
+
+        #[must_use]
+        pub fn wrapper_prefix<T: AsRef<str>>(kind: WrapperKind, arguments: &[T]) -> CommandPrefix {
+            let original = arguments;
+            let mut arguments = arguments;
+            let child = loop {
+                arguments = match arguments {
+                    [separator, child @ ..] if separator.as_ref() == "--" => break child,
+                    [flag, child @ ..]
+                        if (kind == WrapperKind::Env
+                            && matches!(flag.as_ref(), "-i" | "--ignore-environment"))
+                            || (kind == WrapperKind::Sudo
+                                && matches!(flag.as_ref(), "-n" | "--non-interactive")) =>
+                    {
+                        child
+                    }
+                    [flag, value, child @ ..]
+                        if ((kind == WrapperKind::Env
+                            && matches!(flag.as_ref(), "-u" | "--unset"))
+                            || (kind == WrapperKind::Sudo
+                                && matches!(
+                                    flag.as_ref(),
+                                    "-u" | "--user" | "-g" | "--group"
+                                )))
+                            && !value.as_ref().is_empty()
+                            && !value.as_ref().starts_with('-') =>
+                    {
+                        child
+                    }
+                    [first, ..] if first.as_ref().starts_with('-') => {
+                        return CommandPrefix::Unknown;
+                    }
+                    _ => break arguments,
+                };
+            };
+            let startup = child
+                .iter()
+                .map(AsRef::as_ref)
+                .take_while(|word| {
+                    environment_word(word, EnvironmentRole::Assignment) != EnvironmentWord::Other
+                })
+                .any(|word| {
+                    environment_word(word, EnvironmentRole::Assignment) == EnvironmentWord::Startup
+                });
+            if startup {
+                CommandPrefix::Unknown
+            } else {
+                CommandPrefix::Child {
+                    start: original.len() - child.len(),
+                }
+            }
+        }
+
+        #[must_use]
+        pub fn mise_prefix<T: AsRef<str>>(arguments: &[T]) -> CommandPrefix {
+            let stable_option = |flag: &str| {
+                matches!(
+                    flag,
+                    "-q" | "--quiet"
+                        | "-v"
+                        | "--verbose"
+                        | "-y"
+                        | "--yes"
+                        | "--locked"
+                        | "--silent"
+                )
+            };
+            let original = arguments;
+            let mut arguments = arguments;
+            while let [flag, child @ ..] = arguments
+                && stable_option(flag.as_ref())
+            {
+                arguments = child;
+            }
+            match arguments {
+                [verb, arguments @ ..] if matches!(verb.as_ref(), "x" | "exec") => {
+                    let Some(separator) = arguments
+                        .iter()
+                        .position(|argument| argument.as_ref() == "--")
+                    else {
+                        return CommandPrefix::Unknown;
+                    };
+                    let (tools, child) = arguments.split_at(separator);
+                    if tools.iter().any(|tool| {
+                        let tool = tool.as_ref();
+                        tool.is_empty() || tool.starts_with('-') && !stable_option(tool)
+                    }) {
+                        return CommandPrefix::Unknown;
+                    }
+                    match child {
+                        [_, command @ ..] if !command.is_empty() => CommandPrefix::Child {
+                            start: original.len() - command.len(),
+                        },
+                        _ => CommandPrefix::Unknown,
+                    }
+                }
+                [query] if matches!(query.as_ref(), "-V" | "--version" | "-h" | "--help") => {
+                    CommandPrefix::Terminal
+                }
+                [flag, ..] if flag.as_ref().starts_with('-') => CommandPrefix::Unknown,
+                _ => {
+                    if arguments
+                        .iter()
+                        .map(AsRef::as_ref)
+                        .take_while(|argument| *argument != "--")
+                        .any(|argument| {
+                            matches!(argument, "-C" | "--cd")
+                                || argument.starts_with("--cd=")
+                                || argument.starts_with("-C")
+                        })
+                    {
+                        CommandPrefix::Unknown
+                    } else {
+                        CommandPrefix::Terminal
+                    }
+                }
+            }
+        }
+    }
+
+    /// Calls `check` on every sequence of at most `longest` words and returns how many it checked.
+    fn each_sequence(
+        words: &[&'static str],
+        longest: u32,
+        mut check: impl FnMut(&[&'static str]),
+    ) -> usize {
+        let mut sequence = alloc::vec::Vec::new();
+        let mut checked = 0;
+        for length in 0..=longest {
+            for mut code in 0..words.len().pow(length) {
+                sequence.clear();
+                for _ in 0..length {
+                    sequence.push(words[code % words.len()]);
+                    code /= words.len();
+                }
+                check(&sequence);
+                checked += 1;
+            }
+        }
+        checked
+    }
+
+    #[test]
+    fn single_pass_environment_words_match_their_scanning_reference() {
+        const PIECES: [&str; 7] = ["A", "_", "=", "-", "\u{c9}", "1", "x"];
+        const NAMES: [&str; 7] = [
+            "BASH_ENV", "ENV", "ZDOTDIR", "PWD", "OLDPWD", "BASH_EN", "XENV",
+        ];
+        const SUFFIXES: [&str; 6] = ["", "=", "=x", "=a=b", "-", "\u{c9}=x"];
+        let mut words = alloc::vec::Vec::new();
+        each_sequence(&PIECES, 5, |pieces| words.push(pieces.concat()));
+        for name in NAMES {
+            for suffix in SUFFIXES {
+                words.push([name, suffix].concat());
+            }
+        }
+        let mut checked = 0;
+        for word in &words {
+            for role in [EnvironmentRole::Assignment, EnvironmentRole::ExportOperand] {
+                assert_eq!(
+                    environment_word(word, role),
+                    reference::environment_word(word, role),
+                    "{word:?} {role:?}"
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 39_300);
+    }
+
+    #[test]
+    fn single_pass_wrapper_prefixes_match_their_scanning_reference() {
+        const WORDS: [&str; 18] = [
+            "--",
+            "-i",
+            "--ignore-environment",
+            "-n",
+            "--non-interactive",
+            "-u",
+            "--unset",
+            "--user",
+            "-g",
+            "--group",
+            "",
+            "-x",
+            "BASH_ENV=x",
+            "MODE=x",
+            "BASH_ENV",
+            "bash",
+            "=x",
+            "PWD=",
+        ];
+        let checked = each_sequence(&WORDS, 4, |arguments| {
+            for kind in [WrapperKind::Env, WrapperKind::Sudo] {
+                assert_eq!(
+                    wrapper_prefix(kind, arguments),
+                    reference::wrapper_prefix(kind, arguments),
+                    "{kind:?} {arguments:?}"
+                );
+            }
+        });
+        assert_eq!(checked, 111_151);
+    }
+
+    #[test]
+    fn single_pass_mise_prefixes_match_their_scanning_reference() {
+        const WORDS: [&str; 18] = [
+            "",
+            "-",
+            "--",
+            "-q",
+            "--locked",
+            "--quietx",
+            "x",
+            "exec",
+            "execx",
+            "-V",
+            "--help",
+            "--cd",
+            "--cd=d",
+            "--cdx",
+            "-C",
+            "-Cd",
+            "--unknown",
+            "run",
+        ];
+        let checked = each_sequence(&WORDS, 4, |arguments| {
+            assert_eq!(
+                mise_prefix(arguments),
+                reference::mise_prefix(arguments),
+                "{arguments:?}"
+            );
+        });
+        assert_eq!(checked, 111_151);
+    }
 }
