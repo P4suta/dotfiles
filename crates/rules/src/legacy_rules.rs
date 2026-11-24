@@ -37,19 +37,26 @@ pub enum CommandPrefix {
 
 #[must_use]
 pub fn environment_word(word: &str, role: EnvironmentRole) -> EnvironmentWord {
-    let assignment = word.split_once('=');
-    let name = match assignment {
-        Some((name, _))
-            if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
-        {
-            name
+    let word = word.as_bytes();
+    // One pass measures the name before the first `=` and checks its bytes, which Kani unwinds far more cheaply than two scans.
+    let mut length = 0;
+    let mut word_bytes = true;
+    for byte in word {
+        if *byte == b'=' {
+            break;
         }
-        None if role == EnvironmentRole::ExportOperand => word,
-        Some(_) | None => return EnvironmentWord::Other,
+        word_bytes = word_bytes && (byte.is_ascii_alphanumeric() || *byte == b'_');
+        length += 1;
+    }
+    let assignment = length < word.len();
+    let name = match word.get(..length) {
+        Some(name) if assignment && !name.is_empty() && word_bytes => name,
+        _ if !assignment && role == EnvironmentRole::ExportOperand => word,
+        _ => return EnvironmentWord::Other,
     };
-    if matches!(name, "BASH_ENV" | "ENV" | "ZDOTDIR" | "PWD" | "OLDPWD") {
+    if matches!(name, b"BASH_ENV" | b"ENV" | b"ZDOTDIR" | b"PWD" | b"OLDPWD") {
         EnvironmentWord::Startup
-    } else if assignment.is_some() {
+    } else if assignment {
         EnvironmentWord::Assignment
     } else {
         EnvironmentWord::Other
@@ -84,80 +91,106 @@ pub fn wrapper_prefix<T: AsRef<str>>(kind: WrapperKind, arguments: &[T]) -> Comm
             _ => break arguments,
         };
     };
-    let startup = child
-        .iter()
-        .map(AsRef::as_ref)
-        .take_while(|word| {
-            environment_word(word, EnvironmentRole::Assignment) != EnvironmentWord::Other
-        })
-        .any(|word| {
-            environment_word(word, EnvironmentRole::Assignment) == EnvironmentWord::Startup
-        });
-    if startup {
-        CommandPrefix::Unknown
-    } else {
-        CommandPrefix::Child {
-            start: original.len() - child.len(),
+    for word in child {
+        match environment_word(word.as_ref(), EnvironmentRole::Assignment) {
+            EnvironmentWord::Startup => return CommandPrefix::Unknown,
+            EnvironmentWord::Assignment => {}
+            EnvironmentWord::Other => break,
         }
+    }
+    CommandPrefix::Child {
+        start: original.len() - child.len(),
     }
 }
 
 #[must_use]
 pub fn mise_prefix<T: AsRef<str>>(arguments: &[T]) -> CommandPrefix {
-    let stable_option = |flag: &str| {
-        matches!(
-            flag,
-            "-q" | "--quiet" | "-v" | "--verbose" | "-y" | "--yes" | "--locked" | "--silent"
-        )
-    };
-    let original = arguments;
-    let mut arguments = arguments;
-    while let [flag, child @ ..] = arguments
-        && stable_option(flag.as_ref())
-    {
-        arguments = child;
-    }
-    match arguments {
-        [verb, arguments @ ..] if matches!(verb.as_ref(), "x" | "exec") => {
-            let Some(separator) = arguments
-                .iter()
-                .position(|argument| argument.as_ref() == "--")
-            else {
-                return CommandPrefix::Unknown;
-            };
-            let (tools, child) = arguments.split_at(separator);
-            if tools.iter().any(|tool| {
-                let tool = tool.as_ref();
-                tool.is_empty() || tool.starts_with('-') && !stable_option(tool)
-            }) {
-                return CommandPrefix::Unknown;
-            }
-            match child {
-                [_, command @ ..] if !command.is_empty() => CommandPrefix::Child {
-                    start: original.len() - command.len(),
-                },
-                _ => CommandPrefix::Unknown,
-            }
+    let mut phase = MisePhase::Options;
+    let mut start = 0;
+    // Kani unwinds positional reads and a separate transition far more cheaply over an argument count it can't fix.
+    for index in 0..arguments.len() {
+        let Some(argument) = arguments.get(index) else {
+            continue;
+        };
+        if matches!(phase, MisePhase::Separated) {
+            start = index;
         }
-        [query] if matches!(query.as_ref(), "-V" | "--version" | "-h" | "--help") => {
+        phase = phase.after(MiseWord::of(argument.as_ref().as_bytes()));
+    }
+    match phase {
+        MisePhase::Child => CommandPrefix::Child { start },
+        MisePhase::Options | MisePhase::Query | MisePhase::Command | MisePhase::Terminal => {
             CommandPrefix::Terminal
         }
-        [flag, ..] if flag.as_ref().starts_with('-') => CommandPrefix::Unknown,
-        _ => {
-            if arguments
-                .iter()
-                .map(AsRef::as_ref)
-                .take_while(|argument| *argument != "--")
-                .any(|argument| {
-                    matches!(argument, "-C" | "--cd")
-                        || argument.starts_with("--cd=")
-                        || argument.starts_with("-C")
-                })
-            {
-                CommandPrefix::Unknown
-            } else {
-                CommandPrefix::Terminal
-            }
+        MisePhase::Tools | MisePhase::Separated | MisePhase::Unknown => CommandPrefix::Unknown,
+    }
+}
+
+/// How `mise` reads one argument.
+#[derive(Clone, Copy)]
+enum MiseWord {
+    Stable,
+    Exec,
+    Query,
+    Separator,
+    Empty,
+    Directory,
+    UnknownOption,
+    Operand,
+}
+
+impl MiseWord {
+    const fn of(argument: &[u8]) -> Self {
+        match argument {
+            b"-q" | b"--quiet" | b"-v" | b"--verbose" | b"-y" | b"--yes" | b"--locked"
+            | b"--silent" => Self::Stable,
+            b"x" | b"exec" => Self::Exec,
+            b"-V" | b"--version" | b"-h" | b"--help" => Self::Query,
+            b"--" => Self::Separator,
+            [] => Self::Empty,
+            b"--cd" | [b'-', b'C', ..] | [b'-', b'-', b'c', b'd', b'=', ..] => Self::Directory,
+            [b'-', ..] => Self::UnknownOption,
+            _ => Self::Operand,
+        }
+    }
+}
+
+/// What the arguments read so far leave open, or the decision they already reached.
+#[derive(Clone, Copy)]
+enum MisePhase {
+    Options,
+    Query,
+    Tools,
+    Separated,
+    Command,
+    Child,
+    Terminal,
+    Unknown,
+}
+
+impl MisePhase {
+    const fn after(self, word: MiseWord) -> Self {
+        match (self, word) {
+            (Self::Child | Self::Terminal | Self::Unknown, _) => self,
+            (Self::Separated, _) => Self::Child,
+            (Self::Options, MiseWord::Stable) => Self::Options,
+            (Self::Options, MiseWord::Query) => Self::Query,
+            (Self::Options, MiseWord::Exec)
+            | (Self::Tools, MiseWord::Stable | MiseWord::Exec | MiseWord::Operand) => Self::Tools,
+            (Self::Tools, MiseWord::Separator) => Self::Separated,
+            (Self::Command, MiseWord::Separator) => Self::Terminal,
+            (Self::Options, MiseWord::Empty | MiseWord::Operand)
+            | (
+                Self::Command,
+                MiseWord::Stable
+                | MiseWord::Exec
+                | MiseWord::Query
+                | MiseWord::Empty
+                | MiseWord::UnknownOption
+                | MiseWord::Operand,
+            ) => Self::Command,
+            (Self::Command, MiseWord::Directory)
+            | (Self::Options | Self::Query | Self::Tools, _) => Self::Unknown,
         }
     }
 }
@@ -491,21 +524,24 @@ mod proofs {
             _ => &[],
         };
         assert_eq!(mise_prefix(arguments), CommandPrefix::Terminal);
-        for arguments in [
-            &["x"][..],
-            &["exec", "--"],
-            &["x", "--cd", "dir", "--", "cargo"],
-            &["run", "--cd", "dir", "task"],
-            &["trust", "-Cdir", "file"],
-            &["--unknown", "ls"],
-            &["x", "", "--", "cargo"],
-            &["x", "--locked", "--unknown", "--", "cargo"],
-            &["exec", "--locked", "--cd=dir", "--", "cargo"],
-            &["x", "--locked", "rust@1.99.0", "-Cdir", "--", "cargo"],
-            &["x", "--locked", "--"],
-        ] {
+    }
+
+    fn spec_mise_unknown() {
+        // Each call takes its own constant slice, because Kani loses the constants of an array it iterates.
+        let unknown = |arguments: &[&str]| {
             assert_eq!(mise_prefix(arguments), CommandPrefix::Unknown);
-        }
+        };
+        unknown(&["x"]);
+        unknown(&["exec", "--"]);
+        unknown(&["x", "--cd", "dir", "--", "cargo"]);
+        unknown(&["run", "--cd", "dir", "task"]);
+        unknown(&["trust", "-Cdir", "file"]);
+        unknown(&["--unknown", "ls"]);
+        unknown(&["x", "", "--", "cargo"]);
+        unknown(&["x", "--locked", "--unknown", "--", "cargo"]);
+        unknown(&["exec", "--locked", "--cd=dir", "--", "cargo"]);
+        unknown(&["x", "--locked", "rust@1.99.0", "-Cdir", "--", "cargo"]);
+        unknown(&["x", "--locked", "--"]);
     }
 
     fn spec_wrapper_ownership(choice: u8, sudo: bool) {
@@ -579,12 +615,20 @@ mod proofs {
             }
         );
         assert_eq!(
-            wrapper_prefix(kind, &["-u", "BASH_ENV", "bash", "check.sh"]),
-            CommandPrefix::Child { start: 2 }
-        );
-        assert_eq!(
             wrapper_prefix(kind, &["cargo", assignment]),
             CommandPrefix::Child { start: 0 }
+        );
+    }
+
+    fn spec_unset_value_ownership(sudo: bool) {
+        let kind = if sudo {
+            WrapperKind::Sudo
+        } else {
+            WrapperKind::Env
+        };
+        assert_eq!(
+            wrapper_prefix(kind, &["-u", "BASH_ENV", "bash", "check.sh"]),
+            CommandPrefix::Child { start: 2 }
         );
     }
 
@@ -623,6 +667,7 @@ mod proofs {
 
     #[test]
     fn wrapper_option_ownership_matches_the_finite_specifications() {
+        spec_mise_unknown();
         for choice in 0..8 {
             spec_mise_terminal(choice);
             spec_environment_roles(choice);
@@ -630,6 +675,7 @@ mod proofs {
                 spec_child_suffix(first, second, third);
                 spec_wrapper_ownership(choice, first);
                 spec_startup_ownership(choice, second, third);
+                spec_unset_value_ownership(second);
             }
         }
     }
@@ -686,63 +732,77 @@ mod proofs {
     #[kani::unwind(64)]
     fn mise_exec_options_keep_their_ownership_before_the_child_separator() {
         let choice: u8 = kani::any();
-        let position: u8 = kani::any();
-        let [selector, short_verb]: [bool; 2] = kani::any();
-        spec_mise_exec_options(choice, position, selector, short_verb);
-        kani::cover!(position % 3 == 1 && !selector);
-        kani::cover!(position % 3 == 2 && selector && short_verb);
+        // Each constant case fixes the argument count, so Kani never scans a slice of symbolic length.
+        for case in 0..12_u8 {
+            let (position, selector, short_verb) = (case % 3, (case / 3) % 2 == 1, case >= 6);
+            spec_mise_exec_options(choice, position, selector, short_verb);
+            kani::cover!(position == 1 && !selector);
+            kani::cover!(position == 2 && selector && short_verb);
+        }
     }
 
     #[cfg(kani)]
     #[kani::proof]
     #[kani::unwind(64)]
     fn child_arguments_remain_an_exact_bounded_suffix() {
-        let [selector, verbose, directory_flag]: [bool; 3] = kani::any();
-        spec_child_suffix(selector, verbose, directory_flag);
-        kani::cover!(selector && verbose);
-        kani::cover!(!selector && !verbose && !directory_flag);
+        for flags in 0..8_u8 {
+            let (selector, verbose, directory_flag) =
+                (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
+            spec_child_suffix(selector, verbose, directory_flag);
+            kani::cover!(selector && verbose);
+            kani::cover!(!selector && !verbose && !directory_flag);
+        }
     }
 
     #[cfg(kani)]
     #[kani::proof]
     #[kani::unwind(64)]
     fn mise_queries_and_non_exec_commands_remain_terminal() {
-        let choice: u8 = kani::any();
-        spec_mise_terminal(choice);
-        kani::cover!(choice % 8 == 1);
-        kani::cover!(choice % 8 == 3);
+        for choice in 0..8 {
+            spec_mise_terminal(choice);
+            kani::cover!(choice == 1);
+            kani::cover!(choice == 3);
+        }
+        spec_mise_unknown();
     }
 
     #[cfg(kani)]
     #[kani::proof]
     #[kani::unwind(64)]
     fn wrapper_owned_options_and_nested_effects_fail_closed() {
-        let choice: u8 = kani::any();
-        let sudo: bool = kani::any();
-        spec_wrapper_ownership(choice, sudo);
-        kani::cover!(sudo);
-        kani::cover!(!sudo && choice % 4 == 2);
+        for case in 0..8_u8 {
+            let (choice, sudo) = (case % 4, case >= 4);
+            spec_wrapper_ownership(choice, sudo);
+            kani::cover!(sudo);
+            kani::cover!(!sudo && choice == 2);
+        }
     }
 
     #[cfg(kani)]
     #[kani::proof]
     #[kani::unwind(64)]
     fn startup_assignments_keep_their_wrapper_ownership_after_separators() {
-        let choice: u8 = kani::any();
-        let [sudo, separator]: [bool; 2] = kani::any();
-        spec_startup_ownership(choice, sudo, separator);
-        kani::cover!(sudo && separator && choice % 6 == 0);
-        kani::cover!(!sudo && !separator && choice % 6 == 5);
+        // A symbolic kind makes Kani scan the words after an option value symbolically, so each kind runs alone here.
+        spec_unset_value_ownership(false);
+        spec_unset_value_ownership(true);
+        let sudo: bool = kani::any();
+        for case in 0..12_u8 {
+            let (choice, separator) = (case % 6, case >= 6);
+            spec_startup_ownership(choice, sudo, separator);
+            kani::cover!(sudo && separator && choice == 0);
+            kani::cover!(!sudo && !separator && choice == 5);
+        }
     }
 
     #[cfg(kani)]
     #[kani::proof]
     #[kani::unwind(64)]
     fn environment_roles_distinguish_assignments_from_export_operands() {
-        let choice: u8 = kani::any();
-        spec_environment_roles(choice);
-        kani::cover!(choice % 8 == 0);
-        kani::cover!(choice % 8 == 6);
+        for choice in 0..8 {
+            spec_environment_roles(choice);
+            kani::cover!(choice == 0);
+            kani::cover!(choice == 6);
+        }
     }
 
     fn spec_directory_context(left: Option<u8>, right: Option<u8>) {
@@ -915,22 +975,19 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(32)]
     fn a_script_bypass_needs_the_exact_path_and_a_nonempty_reason() {
-        let kind: u8 = kani::any();
-        kani::assume(kind < 8);
-        let (value, path) = match kind {
-            0 => ("./x.sh: upstream", "./x.sh"),
-            1 => ("C:\\x.sh: upstream", "C:\\x.sh"),
-            2 => ("./x.sh: \u{2003}upstream\u{2003}", "./x.sh"),
-            3 => ("./y.sh: upstream", "./x.sh"),
-            4 => ("./x.sh: \u{2003}", "./x.sh"),
-            5 => ("grep: upstream", "./x.sh"),
-            6 => ("./x.shx: upstream", "./x.sh"),
-            _ => ("./x.sh upstream", "./x.sh"),
-        };
-        let matched = script_bypass_names(value, path);
-        assert_eq!(matched, kind < 3);
+        // Each case is its own call on constant input, because a symbolic choice among the strings makes every scan symbolic.
+        assert!(script_bypass_names("./x.sh: upstream", "./x.sh"));
+        assert!(script_bypass_names("C:\\x.sh: upstream", "C:\\x.sh"));
+        let matched = script_bypass_names("./x.sh: \u{2003}upstream\u{2003}", "./x.sh");
+        assert!(matched);
+        assert!(!script_bypass_names("./y.sh: upstream", "./x.sh"));
+        let refused = script_bypass_names("./x.sh: \u{2003}", "./x.sh");
+        assert!(!refused);
+        assert!(!script_bypass_names("grep: upstream", "./x.sh"));
+        assert!(!script_bypass_names("./x.shx: upstream", "./x.sh"));
+        assert!(!script_bypass_names("./x.sh upstream", "./x.sh"));
         kani::cover!(matched);
-        kani::cover!(!matched);
+        kani::cover!(!refused);
     }
 
     #[cfg(kani)]
@@ -1101,6 +1158,64 @@ mod tests {
             ("ls", &["a"]),
         ] {
             assert_eq!(replacement(name, arguments), None, "{name} {arguments:?}");
+        }
+    }
+
+    #[test]
+    fn an_environment_name_ends_at_the_first_equals_sign_and_holds_only_ascii_word_bytes() {
+        for (word, role, expected) in [
+            (
+                "MODE=a=b",
+                EnvironmentRole::Assignment,
+                EnvironmentWord::Assignment,
+            ),
+            (
+                "BASH_ENV=a=b",
+                EnvironmentRole::Assignment,
+                EnvironmentWord::Startup,
+            ),
+            (
+                "MOD\u{c9}=x",
+                EnvironmentRole::Assignment,
+                EnvironmentWord::Other,
+            ),
+            (
+                "BASH_ENV",
+                EnvironmentRole::Assignment,
+                EnvironmentWord::Other,
+            ),
+            (
+                "ZDOTDIR",
+                EnvironmentRole::ExportOperand,
+                EnvironmentWord::Startup,
+            ),
+            ("=x", EnvironmentRole::ExportOperand, EnvironmentWord::Other),
+        ] {
+            assert_eq!(environment_word(word, role), expected, "{word}");
+        }
+    }
+
+    #[test]
+    fn mise_reads_every_kind_of_word_after_options_tools_and_commands() {
+        for (arguments, expected) in [
+            (
+                &["x", "exec", "--", "cargo"][..],
+                CommandPrefix::Child { start: 3 },
+            ),
+            (
+                &["x", "--", "cargo", "--cd=dir"],
+                CommandPrefix::Child { start: 2 },
+            ),
+            (&["x", "-"], CommandPrefix::Unknown),
+            (&["--quiet"], CommandPrefix::Terminal),
+            (&["--version", "ls"], CommandPrefix::Unknown),
+            (&["", "task"], CommandPrefix::Terminal),
+            (&["", "--cd", "dir"], CommandPrefix::Unknown),
+            (&["run", "--cd=dir", "task"], CommandPrefix::Unknown),
+            (&["run", "-C"], CommandPrefix::Unknown),
+            (&["run", "--", "--cd=dir"], CommandPrefix::Terminal),
+        ] {
+            assert_eq!(mise_prefix(arguments), expected, "{arguments:?}");
         }
     }
 
