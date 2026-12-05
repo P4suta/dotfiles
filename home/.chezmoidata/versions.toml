@@ -7,7 +7,7 @@
 # A version update takes every checksum from the release's SHASUMS256.txt.
 [mise]
 # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-version = "2026.11.10"
+version = "2026.12.1"
 
 [mise.sha256]
 linux-arm64 = "86ef275d541c5243cd20b1c0fcd16810e5f3601113d8db09278d0608617a3833"
@@ -44,7 +44,7 @@ rust = "stable"
 # renovate: datasource=github-tags depName=haskell/cabal extractVersion=^cabal-install-v(?<version>.+)$
 cabal = "3.16.1.0"
 # renovate: datasource=github-tags depName=ghc/ghc extractVersion=^ghc-(?<version>.+)-release$
-ghc = "9.14.1"
+ghc = "9.14.2"
 # renovate: datasource=github-releases depName=haskell/haskell-language-server
 haskell-language-server = "2.15.0.0"
 # renovate: datasource=github-tags depName=racket/racket extractVersion=^v(?<version>.+)$
