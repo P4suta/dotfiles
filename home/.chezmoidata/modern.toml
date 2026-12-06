@@ -65,7 +65,7 @@ legacy = ["xsv"]
 preferred = "qsv"
 tool = "qsv"
 # renovate: datasource=github-releases depName=dathere/qsv
-version = "29.0.0"
+version = "30.0.0"
 reason = "It continues xsv, which no one maintains."
 keep = "None."
 next = "qsv {args}"
