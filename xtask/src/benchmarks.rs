@@ -27,6 +27,9 @@ const DHAT_PEAK: &str = "attgmaxbytes";
 
 /// The gungraun flag every run passes: the summaries as one JSON object per line, which the gate reads back.
 const RUN_FLAGS: &str = "--output-format=json";
+/// The benches build `dotfiles`, `pr-workflow`, and `xtask` with the symbols Valgrind reads, and each needs about 1 GiB.
+/// Two of them at once exceed the 2 GiB proof container, so the bench build runs one compiler at a time.
+const BENCH_BUILD_JOBS: [&str; 2] = ["--jobs", "1"];
 const VALGRIND_VERSION: &str = "valgrind-3.19.0";
 const REGRESSION_STATUS: i32 = 3;
 pub const INSTRUCTION_PROBE: &str = "DOTFILES_BENCHMARK_IR_PROBE";
@@ -410,16 +413,7 @@ pub(crate) fn collect(root: &Path) -> Result<Reports> {
         .with_context(|| format!("the built binary is missing at {}", binary.display()))?
         .len();
     let output = crate::phase_evidence::output(
-        Tool::Cargo
-            .command()
-            .current_dir(root)
-            .args(["bench", "--locked", "--manifest-path"])
-            .arg(root.join(BENCHES).join("Cargo.toml"))
-            .args(["--bench", "library", "--bench", "wrapper", "--"])
-            // The flags land after `--`, so gungraun reads them and cargo passes no libtest harness.
-            .args(RUN_FLAGS.split_whitespace())
-            .env_remove(crate::benchmark_profile::PROFILE_ENV)
-            .env("DOTGUARD_BIN", &binary),
+        &mut measurement_command(root, &binary),
         "gungraun benchmark measurements",
     )?;
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -520,6 +514,22 @@ fn benchmark_executable(output: &crate::phase_evidence::RawResult, name: &str) -
         .context("benchmark executable is absent")
 }
 
+/// The bench run that measures every benchmark with the `binary` whose size the gate measured.
+fn measurement_command(root: &Path, binary: &Path) -> Command {
+    let mut command = Tool::Cargo.command();
+    command
+        .current_dir(root)
+        .args(["bench", "--locked", "--manifest-path"])
+        .arg(root.join(BENCHES).join("Cargo.toml"))
+        .args(BENCH_BUILD_JOBS)
+        .args(["--bench", "library", "--bench", "wrapper", "--"])
+        // The flags land after `--`, so gungraun reads them and cargo passes no libtest harness.
+        .args(RUN_FLAGS.split_whitespace())
+        .env_remove(crate::benchmark_profile::PROFILE_ENV)
+        .env("DOTGUARD_BIN", binary);
+    command
+}
+
 fn observe_bench(root: &Path, name: &str, binary: &Path) -> Result<ObservedBench> {
     let build: crate::phase_evidence::RawResult = crate::phase_evidence::output(
         Tool::Cargo
@@ -527,6 +537,7 @@ fn observe_bench(root: &Path, name: &str, binary: &Path) -> Result<ObservedBench
             .current_dir(root)
             .args(["bench", "--locked", "--offline", "--manifest-path"])
             .arg(root.join(BENCHES).join("Cargo.toml"))
+            .args(BENCH_BUILD_JOBS)
             .args(["--bench", name, "--no-run", "--message-format=json"]),
         &format!("observed {name} benchmark build"),
     )?
@@ -1727,6 +1738,27 @@ mod tests {
             fs::write(result.path().join(format!("entry-{index}")), b"")?;
         }
         assert!(result_files(result.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_measured_bench_build_runs_one_compiler_at_a_time() -> Result<()> {
+        let command = measurement_command(Path::new("owned-source"), Path::new("owned-binary"));
+        let arguments = command
+            .get_args()
+            .map(|argument| argument.to_str().context("benchmark argument UTF-8"))
+            .collect::<Result<Vec<_>>>()?;
+        let cargo = arguments
+            .iter()
+            .position(|argument| *argument == "--")
+            .context("the cargo arguments end at `--`")?;
+        assert_eq!(
+            arguments[..cargo]
+                .windows(2)
+                .filter(|pair| *pair == ["--jobs", "1"])
+                .count(),
+            1
+        );
         Ok(())
     }
 
