@@ -199,27 +199,11 @@ mod proofs {
         kani::cover!(run.identity.is_none());
     }
 
-    /// Two values per number keep equal and different identities and orders within the verifier's memory.
-    /// The other proofs cover different check names, so this one fixes the name.
-    fn small_run() -> Run {
-        let identified: bool = kani::any();
-        Run {
-            identity: identified.then(|| Identity {
-                app: kani::any::<bool>().into(),
-                workflow: Some(kani::any::<bool>().into()),
-                event: None,
-            }),
-            name: String::new(),
-            order: kani::any::<bool>().into(),
-            id: kani::any::<bool>().into(),
-        }
-    }
-
     /// `superseded_ids` names exactly the runs that `superseded` marks.
     #[kani::proof]
-    #[kani::unwind(3)]
+    #[kani::unwind(4)]
     fn superseded_ids_name_exactly_the_superseded_runs() {
-        let runs = [small_run(), small_run()];
+        let runs = [any_run(), any_run()];
         let ids = super::superseded_ids(&runs);
         for run in &runs {
             if superseded(run, &runs) {
