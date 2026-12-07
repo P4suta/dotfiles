@@ -213,6 +213,10 @@ mod tests {
         for (text, found) in [
             ("``code`` as an ai", Some((1, "as an ai"))),
             ("x ``code`` as an ai", Some((1, "as an ai"))),
+            (
+                "x ``code` as an ai ``ai-generated",
+                Some((1, "ai-generated")),
+            ),
             ("``code as an ai``", None),
             ("```code`` as an ai", None),
         ] {
