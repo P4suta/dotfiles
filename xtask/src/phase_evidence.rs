@@ -615,7 +615,7 @@ pub(crate) fn kani_input(
     ))?;
     Ok(KaniInput {
         source: source.into(),
-        source_hash: digest(&fs::read(root.join(source))?),
+        source_hash: subject_digest(root, source)?,
         probes_hash: digest(probes.as_bytes()),
         engine_hash: engine_hash.into(),
         verifier_hash: verifier_hash.into(),
@@ -623,6 +623,43 @@ pub(crate) fn kani_input(
         target: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
         version: crate::skill_proofs::KANI_VERSION.into(),
     })
+}
+
+/// Kani compiles every file that a subject includes, so the subject's identity covers each of them.
+/// A subject without includes keeps the digest of its own bytes.
+fn subject_digest(root: &Path, source: &str) -> Result<String> {
+    let path = root.join(source);
+    let bytes = fs::read(&path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let included = included_files(&text);
+    if included.is_empty() {
+        return Ok(digest(&bytes));
+    }
+    let directory = path.parent().context("Kani subject has no directory")?;
+    let mut inputs = vec![(source.to_owned(), digest(&bytes))];
+    for file in included {
+        let contents = fs::read(directory.join(file))
+            .with_context(|| format!("{source} includes the unreadable {file}"))?;
+        inputs.push((file.to_owned(), digest(&contents)));
+    }
+    Ok(digest(&serde_json::to_vec(&inputs)?))
+}
+
+/// The literal paths in the `include!`, `include_bytes!`, and `include_str!` calls of `text`.
+fn included_files(text: &str) -> Vec<&str> {
+    let mut files = Vec::new();
+    for call in ["include!(", "include_bytes!(", "include_str!("] {
+        for (start, _) in text.match_indices(call) {
+            if let Some((file, _)) = text[start + call.len()..]
+                .trim_start()
+                .strip_prefix('"')
+                .and_then(|literal| literal.split_once('"'))
+            {
+                files.push(file);
+            }
+        }
+    }
+    files
 }
 
 pub(crate) fn verifier_digest(directory: &Path) -> Result<String> {
@@ -1249,6 +1286,33 @@ mod tests {
                 input
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn kani_subject_identity_binds_every_file_that_the_source_includes() -> Result<()> {
+        const SUBJECT: &str = "rules/subject.rs";
+        let scope = tempfile::tempdir()?;
+        fs::create_dir_all(scope.path().join("rules/cells"))?;
+        let plain = b"const CELLS: [u8; 1] = [0];\n";
+        fs::write(scope.path().join(SUBJECT), plain)?;
+        let flags = BTreeSet::from(["stubbing"]);
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        assert_eq!(input.source_hash, digest(plain));
+        fs::write(
+            scope.path().join(SUBJECT),
+            b"const CELLS: [u8; 1] =\n    include!( \"cells/table.in\");\n",
+        )?;
+        let table = scope.path().join("rules/cells/table.in");
+        fs::write(&table, b"[0]")?;
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        fs::write(&table, b"[1]")?;
+        assert_ne!(
+            kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?,
+            input
+        );
+        fs::remove_file(&table)?;
+        assert!(kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine").is_err());
         Ok(())
     }
 
