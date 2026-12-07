@@ -21,13 +21,13 @@ metric = "minimum-contrast"
 exact = 4627
 pair = "comment on bg"
 
-# Initial instruction and heap ceilings of the merged guard, measured with Rust 1.99.0, Valgrind 3.19.0, and gungraun 0.20.0 in the pinned proof image.
+# Initial instruction and heap ceilings of the merged guard, measured with Rust 1.100.0, Valgrind 3.19.0, and gungraun 0.20.0 in the pinned proof image.
 # The runner refuses a measurement that exceeds its ceiling with exit status 3, and the proofs refuse an improvement until the baseline records it.
 # Repeated refused-push and rewritten-message measurements varied by one instruction, so the instruction ratchet admits one instruction of improvement.
 [[metric]]
 metric = "ir"
 bench = "scan"
-exact = 1913162
+exact = 1913113
 
 [[metric]]
 metric = "heap-peak"
@@ -37,7 +37,7 @@ exact = 160
 [[metric]]
 metric = "ir"
 bench = "strip"
-exact = 7291
+exact = 7328
 
 [[metric]]
 metric = "heap-peak"
@@ -47,7 +47,7 @@ exact = 663
 [[metric]]
 metric = "ir"
 bench = "classify"
-exact = 62877
+exact = 62855
 
 [[metric]]
 metric = "heap-peak"
@@ -57,7 +57,7 @@ exact = 0
 [[metric]]
 metric = "ir"
 bench = "git_status"
-exact = 447016
+exact = 455996
 
 [[metric]]
 metric = "heap-peak"
@@ -67,37 +67,37 @@ exact = 45572
 [[metric]]
 metric = "ir"
 bench = "pre_push_denied"
-exact = 890288
+exact = 997069
 
 [[metric]]
 metric = "heap-peak"
 bench = "pre_push_denied"
-exact = 21150
+exact = 19932
 
 [[metric]]
 metric = "ir"
 bench = "commit_message_clean"
-exact = 1177427
+exact = 1914639
 
 [[metric]]
 metric = "heap-peak"
 bench = "commit_message_clean"
-exact = 7504
+exact = 13216
 
 [[metric]]
 metric = "ir"
 bench = "commit_message_attribution"
-exact = 1577131
+exact = 2365343
 
 [[metric]]
 metric = "heap-peak"
 bench = "commit_message_attribution"
-exact = 8530
+exact = 14242
 
 # The size, in bytes, of the stripped release-guard binary of the local policy gate.
 [[metric]]
 metric = "binary-size"
-exact = 546392
+exact = 643528
 
 # The mutation campaign of `just proofs` over the decision core.
 [[metric]]
