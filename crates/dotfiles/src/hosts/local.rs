@@ -348,14 +348,16 @@ fn verify_protection(root: &Path, file: &Path, directory: &Path) -> Result<()> {
 }
 
 fn protection_denied(error: &std::io::Error) -> bool {
-    if error.kind() == std::io::ErrorKind::PermissionDenied {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
-    }
-    #[cfg(not(windows))]
+    error.kind() == std::io::ErrorKind::PermissionDenied || sharing_violation(error)
+}
+
+#[cfg(windows)]
+fn sharing_violation(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+}
+
+#[cfg(not(windows))]
+fn sharing_violation(_error: &std::io::Error) -> bool {
     false
 }
 
