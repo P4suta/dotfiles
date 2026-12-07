@@ -10,7 +10,8 @@ use std::{
 const FORMAT: u32 = 1;
 const MAX_ARCHIVE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_MEMBER_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_ARCHIVE_MEMBER_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_GIT_MEMBER_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_MEMBERS: usize = 4096;
 const DIGEST_DIGITS: usize = 64;
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -230,10 +231,6 @@ impl Source {
             "upstream paths must be normalized relative paths"
         );
         ensure!(
-            self.archive.starts_with(&self.directory),
-            "upstream archive must be inside its source directory"
-        );
-        ensure!(
             digest_valid(&self.sha256),
             "upstream archive requires a SHA-256 identity"
         );
@@ -280,7 +277,7 @@ impl Source {
             );
             let size = entry.size();
             ensure!(
-                size <= MAX_MEMBER_BYTES,
+                size <= MAX_ARCHIVE_MEMBER_BYTES,
                 "upstream member exceeds its byte budget"
             );
             total = total
@@ -559,7 +556,7 @@ pub fn git_original(root: &Path, source: &GitSource, path: &str) -> Result<Optio
     );
     let size = String::from_utf8(git_bytes(root, &["cat-file", "-s", fields[2]])?)?;
     ensure!(
-        size.trim().parse::<u64>()? <= MAX_MEMBER_BYTES,
+        size.trim().parse::<u64>()? <= MAX_GIT_MEMBER_BYTES,
         "upstream Git member exceeds its byte budget"
     );
     Ok(Some(git_bytes(root, &["cat-file", "blob", fields[2]])?))
@@ -787,22 +784,21 @@ mod tests {
     use super::*;
 
     fn archive() -> (Source, Vec<u8>) {
+        archive_members(&[("publisher-1.0.0/src/lib.rs", b"pub fn publisher() {}\n")])
+    }
+
+    fn archive_members(members: &[(&str, &[u8])]) -> (Source, Vec<u8>) {
         let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
             flate2::Compression::default(),
         ));
-        let content = b"pub fn publisher() {}\n";
-        let mut header = tar::Header::new_gnu();
-        header.set_size(content.len() as u64);
-        header.set_mode(0o644);
-        header.set_cksum();
-        archive
-            .append_data(
-                &mut header,
-                "publisher-1.0.0/src/lib.rs",
-                content.as_slice(),
-            )
-            .unwrap();
+        for &(path, content) in members {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(u64::try_from(content.len()).unwrap());
+            header.set_mode(0o644);
+            header.set_cksum();
+            archive.append_data(&mut header, path, content).unwrap();
+        }
         let bytes = archive.into_inner().unwrap().finish().unwrap();
         let source = Source {
             repository: std::env::current_dir().unwrap(),
@@ -813,6 +809,79 @@ mod tests {
             origin: "https://crates.io/crates/publisher/1.0.0".into(),
         };
         (source, bytes)
+    }
+
+    #[test]
+    fn archive_locations_are_independent_of_the_registered_source_directory() {
+        let (mut source, bytes) = archive();
+        for path in [
+            "vendor/publisher/upstream.crate",
+            ".cache/publisher.crate",
+            "vendor/archives/publisher.crate",
+        ] {
+            source.archive = path.into();
+            assert_eq!(
+                source.originals(&bytes).unwrap()["vendor/publisher/src/lib.rs"],
+                b"pub fn publisher() {}\n",
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn archive_members_accept_eight_mebibytes_and_reject_larger_files() {
+        const MEMBER_BYTES: usize = 8 * 1024 * 1024;
+        const STR0M_CAPTURE_BYTES: usize = 4_448_136;
+        const MEMBER: &str = "publisher-1.0.0/tests/data/capture.pcap";
+        const TARGET: &str = "vendor/publisher/tests/data/capture.pcap";
+        for size in [STR0M_CAPTURE_BYTES, MEMBER_BYTES] {
+            let content = vec![0; size];
+            let (source, bytes) = archive_members(&[(MEMBER, &content)]);
+            assert_eq!(source.originals(&bytes).unwrap()[TARGET].len(), size);
+        }
+        let content = vec![0; MEMBER_BYTES + 1];
+        let (source, bytes) = archive_members(&[(MEMBER, &content)]);
+        let error = source.originals(&bytes).unwrap_err();
+        assert!(error.to_string().contains("member exceeds its byte budget"));
+    }
+
+    #[test]
+    fn archive_expansion_stays_bounded_at_sixty_four_mebibytes() {
+        const MEMBER_BYTES: usize = 8 * 1024 * 1024;
+        const TOTAL_BYTES: usize = 64 * 1024 * 1024;
+        let content = vec![0; MEMBER_BYTES];
+        let paths: Vec<_> = (0..=TOTAL_BYTES / MEMBER_BYTES)
+            .map(|index| format!("publisher-1.0.0/tests/data/capture-{index}.pcap"))
+            .collect();
+        let members: Vec<_> = paths
+            .iter()
+            .map(|path| (path.as_str(), content.as_slice()))
+            .collect();
+        let (source, bytes) = archive_members(&members);
+        assert!(source.originals(&bytes).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the reviewed str0m 0.25.0 source archive"]
+    fn reviewed_str0m_archive_decodes_its_large_capture() {
+        const SHA256: &str = "357c7e453c033c8bb59e912312f9f9ff07c2a9ce7268bcb94f0c828a5b47e58f";
+        let input = std::env::var_os("DOTFILES_TEST_STR0M_ARCHIVE")
+            .expect("supply the reviewed str0m 0.25.0 archive");
+        let source = Source {
+            repository: std::env::current_dir().unwrap(),
+            directory: "vendor/str0m".into(),
+            archive: "vendor/archives/str0m-0.25.0.crate".into(),
+            prefix: "str0m-0.25.0".into(),
+            sha256: SHA256.into(),
+            origin: "https://static.crates.io/crates/str0m/str0m-0.25.0.crate".into(),
+        };
+        let originals = source.originals(&std::fs::read(input).unwrap()).unwrap();
+        assert_eq!(originals.len(), 271);
+        assert_eq!(originals.values().map(Vec::len).sum::<usize>(), 10_015_970);
+        assert_eq!(
+            originals["vendor/str0m/tests/data/h265.pcap"].len(),
+            4_448_136
+        );
     }
 
     #[test]
@@ -842,6 +911,12 @@ mod tests {
             assert!(!relative(Path::new(path)), "{path}");
             let mut invalid = source.clone();
             invalid.directory = path.into();
+            assert!(invalid.validate().is_err(), "{path}");
+            let mut invalid = source.clone();
+            invalid.archive = path.into();
+            assert!(invalid.validate().is_err(), "{path}");
+            let mut invalid = source.clone();
+            invalid.prefix = path.into();
             assert!(invalid.validate().is_err(), "{path}");
         }
     }

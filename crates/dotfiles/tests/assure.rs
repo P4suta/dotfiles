@@ -376,11 +376,12 @@ fn assert_registered_catalog_keeps_non_git_lint(fixture: &Fixture, home: &Path) 
     Ok(())
 }
 
-fn assert_corrupted_registration_blocks_lint(fixture: &Fixture, home: &Path) -> Result<()> {
-    fs::write(
-        fixture.root.join("vendor/publisher/upstream.crate"),
-        b"changed archive",
-    )?;
+fn assert_corrupted_registration_blocks_lint(
+    fixture: &Fixture,
+    home: &Path,
+    archive_path: &str,
+) -> Result<()> {
+    fs::write(fixture.root.join(archive_path), b"changed archive")?;
     let event = serde_json::json!({
         "tool_name": "Write", "cwd": fixture.root,
         "tool_input": {"file_path": "vendor/publisher/src/lib.rs"}
@@ -404,6 +405,15 @@ fn assert_corrupted_registration_blocks_lint(fixture: &Fixture, home: &Path) -> 
 
 #[test]
 fn registered_upstream_preserves_original_findings_but_rejects_local_additions() -> Result<()> {
+    check_registered_archive("vendor/publisher/upstream.crate")
+}
+
+#[test]
+fn a_repository_relative_archive_preserves_staged_publisher_comments() -> Result<()> {
+    check_registered_archive("vendor/archives/publisher.crate")
+}
+
+fn check_registered_archive(archive_path: &str) -> Result<()> {
     use sha2::{Digest, Sha256};
     let fixture = Fixture::unborn()?;
     let home = fixture.scope.path().join("home");
@@ -424,7 +434,9 @@ fn registered_upstream_preserves_original_findings_but_rejects_local_additions()
         original.as_bytes(),
     )?;
     let bytes = archive.into_inner()?.finish()?;
-    fs::write(fixture.root.join("vendor/publisher/upstream.crate"), &bytes)?;
+    let archive_file = fixture.root.join(archive_path);
+    fs::create_dir_all(archive_file.parent().unwrap())?;
+    fs::write(archive_file, &bytes)?;
     fixture.stage()?;
     let denied = fixture.agent(&home, &["assure", "stop"], &serde_json::json!({}))?;
     assert!(
@@ -440,7 +452,7 @@ fn registered_upstream_preserves_original_findings_but_rejects_local_additions()
             "--directory",
             "vendor/publisher",
             "--archive",
-            "vendor/publisher/upstream.crate",
+            archive_path,
             "--prefix",
             "publisher-1.0.0",
             "--sha256",
@@ -497,7 +509,7 @@ fn registered_upstream_preserves_original_findings_but_rejects_local_additions()
         String::from_utf8_lossy(&denied.stdout).contains("parser has no owner"),
         "{denied:?}"
     );
-    assert_corrupted_registration_blocks_lint(&fixture, &home)?;
+    assert_corrupted_registration_blocks_lint(&fixture, &home, archive_path)?;
     Ok(())
 }
 

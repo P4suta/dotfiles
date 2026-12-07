@@ -125,3 +125,40 @@ fn a_pinned_commit_preserves_original_bytes_after_a_local_edit() -> Result<()> {
     assert!(git_original(root, &source, "src/../other.cs").is_err());
     Ok(())
 }
+
+#[test]
+fn git_members_keep_the_four_mebibyte_limit() -> Result<()> {
+    const MEMBER_BYTES: usize = 4 * 1024 * 1024;
+    let temporary = tempfile::tempdir()?;
+    let root = temporary.path();
+    git(root, &["init", "--quiet"])?;
+    std::fs::write(root.join("within.bin"), vec![0; MEMBER_BYTES])?;
+    std::fs::write(root.join("beyond.bin"), vec![0; MEMBER_BYTES + 1])?;
+    git(root, &["add", "within.bin", "beyond.bin"])?;
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            "Fixture",
+        ],
+    )?;
+    let source = GitSource {
+        repository: platform::upstream::repository(root)?,
+        directory: ".".into(),
+        revision: git(root, &["rev-parse", "HEAD"])?,
+        origin: "https://github.com/example/library".into(),
+    };
+    assert_eq!(
+        git_original(root, &source, "within.bin")?.unwrap().len(),
+        MEMBER_BYTES
+    );
+    let error = git_original(root, &source, "beyond.bin").unwrap_err();
+    assert!(error.to_string().contains("member exceeds its byte budget"));
+    Ok(())
+}
