@@ -346,6 +346,7 @@ mod proofs {
     // Each table holds `continuation_cells` for every offset, so the verifier reads constants instead of running the rule.
     // Evaluating the rule at compile time instead took the Kani compiler ten minutes, past the proof budget.
     // `continuation_tables_hold_the_rule_for_every_changed_byte` recomputes every cell from `continuation`.
+    // When a table is stale, that test fails with the file's replacement text.
     #[cfg(any(test, kani))]
     const NU_BARE_CELLS: [[u8; PACKED_BYTES]; NU_BARE.len()] =
         include!("shell_cache_cells/nu_bare.in");
@@ -381,9 +382,69 @@ mod proofs {
         }
     }
 
+    /// Writes the cell file of `original`, with one row of packed `continuation` cells for each offset.
+    #[cfg(test)]
+    fn table_text<const N: usize>(shell: Shell, original: &[u8; N]) -> alloc::string::String {
+        use core::fmt::Write as _;
+        let mut text = alloc::string::String::from("[\n");
+        for offset in 0..N {
+            let mut cells = [0; PACKED_BYTES];
+            for byte in 0..=u8::MAX {
+                let mut input = *original;
+                if let Some(changed) = input.get_mut(offset) {
+                    *changed = byte;
+                }
+                let cell = if continuation(shell, &input).is_some() {
+                    CELL_ACCEPT
+                } else {
+                    CELL_REJECT
+                };
+                let key = usize::from(byte);
+                if let Some(packed) = cells.get_mut(key / CELLS_PER_BYTE) {
+                    *packed |= cell << (key % CELLS_PER_BYTE * CELL_BITS);
+                }
+            }
+            text.push_str("    *b\"");
+            for packed in cells {
+                let written = write!(text, "\\x{packed:02x}");
+                assert!(written.is_ok());
+            }
+            text.push_str("\",\n");
+        }
+        text.push_str("]\n");
+        text
+    }
+
+    #[cfg(test)]
+    fn assert_text<const N: usize>(shell: Shell, original: &[u8; N], file: &str, committed: &str) {
+        let expected = table_text(shell, original);
+        assert!(
+            committed == expected,
+            "shell_cache_cells/{file} is stale, so replace its contents with:\n{expected}"
+        );
+    }
+
     #[test]
     #[cfg_attr(miri, ignore = "Miri takes hours over every changed byte")]
     fn continuation_tables_hold_the_rule_for_every_changed_byte() {
+        assert_text(
+            Shell::Nu,
+            NU_BARE,
+            "nu_bare.in",
+            include_str!("shell_cache_cells/nu_bare.in"),
+        );
+        assert_text(
+            Shell::Nu,
+            NU_QUOTED,
+            "nu_quoted.in",
+            include_str!("shell_cache_cells/nu_quoted.in"),
+        );
+        assert_text(
+            Shell::Zsh,
+            ZSH,
+            "zsh.in",
+            include_str!("shell_cache_cells/zsh.in"),
+        );
         assert_table(Shell::Nu, NU_BARE, &NU_BARE_CELLS);
         assert_table(Shell::Nu, NU_QUOTED, &NU_QUOTED_CELLS);
         assert_table(Shell::Zsh, ZSH, &ZSH_CELLS);
