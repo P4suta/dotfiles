@@ -452,15 +452,20 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Miri takes an hour over every short word")]
     fn every_short_word_and_long_flag_meets_the_token_specification() {
-        for word in crate::domain::words(b"-ihfFXGEgTt=x", 5) {
+        // Miri runs about 50,000 times slower, so it checks the shortest words of the same alphabets.
+        let (short, tail) = if cfg!(miri) {
+            (2, 1)
+        } else {
+            (5, proofs::TAIL)
+        };
+        for word in crate::domain::words(b"-ihfFXGEgTt=x", short) {
             proofs::spec_token(&word);
         }
         for word in proofs::LONG_WORDS {
             proofs::spec_token(word.as_bytes());
         }
-        let tails = crate::domain::words(b"=GETgetPOSx-", proofs::TAIL);
+        let tails = crate::domain::words(b"=GETgetPOSx-", tail);
         for prefix in [
             b"--method".as_slice(),
             b"--field",

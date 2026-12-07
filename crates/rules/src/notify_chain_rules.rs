@@ -654,11 +654,12 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Miri takes hours over every nesting depth")]
     fn deep_alternating_nesting_collapses_to_two_notifiers() {
+        // Each wrap about doubles the encoded chain, so Miri checks the first five depths with the same outer notifier.
+        let depths = if cfg!(miri) { 5 } else { 21 };
         let mut previous = app();
         let mut inner = encode(&previous).len();
-        for depth in 0..21 {
+        for depth in 0..depths {
             previous = if depth % 2 == 0 {
                 wrap(dotfiles(), FORWARD, &previous)
             } else {
