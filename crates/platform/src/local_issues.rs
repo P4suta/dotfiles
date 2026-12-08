@@ -459,19 +459,22 @@ pub fn select(root: &Path, issue: u64, scopes: &[PathBuf]) -> Result<()> {
             }
         }
     }
-    match project
+    let scopes = selection.scopes.clone();
+    project
         .selections
-        .iter_mut()
-        .find(|previous| previous.issue == issue && previous.branch == selection.branch)
-    {
-        Some(previous) => *previous = selection,
-        None => project.selections.push(selection),
+        .retain(|previous| previous.issue != issue || previous.branch != selection.branch);
+    project.selections.push(selection);
+    let mut stranded = Vec::new();
+    for path in &dirty {
+        if let Err(error) = check_path(&root, &project, path) {
+            if context::scoped(&scopes, path) {
+                return Err(error.context(format!(
+                    "an earlier selection of dirty path {path} is no longer current"
+                )));
+            }
+            stranded.push(path.as_str());
+        }
     }
-    let stranded = dirty
-        .iter()
-        .filter(|path| check_path(&root, &project, path).is_err())
-        .map(String::as_str)
-        .collect::<Vec<_>>();
     ensure!(
         stranded.is_empty(),
         "local selection would leave dirty paths without a selected open local issue: {}; include them in --path",
