@@ -408,7 +408,7 @@ pub fn create(root: &Path, title: String, body: String) -> Result<u64> {
 }
 
 /// # Errors
-/// Returns an error if the selected issue has closed, gone stale, or would permit a late edit.
+/// Returns an error if the selected issue has closed, gone stale, would permit a late edit, or would strand a dirty path.
 pub fn select(root: &Path, issue: u64, scopes: &[PathBuf]) -> Result<()> {
     let root = context::checkout(root)?;
     no_remote(&root)?;
@@ -431,22 +431,131 @@ pub fn select(root: &Path, issue: u64, scopes: &[PathBuf]) -> Result<()> {
         !scopes.is_empty(),
         "local implementation needs an explicit --path scope"
     );
-    for path in selection_paths(&root)? {
-        check_path(&root, &project, &path).with_context(|| {
-            format!("late local selection cannot adopt unregistered dirty path {path}")
-        })?;
-    }
     let selection = Selection {
         issue,
         branch: context::branch(&root)?,
         source: source(&root)?,
         scopes,
     };
+    let dirty = selection_paths(&root)?;
+    let unregistered = dirty
+        .iter()
+        .filter_map(|path| {
+            check_path(&root, &project, path)
+                .err()
+                .map(|error| (path, error))
+        })
+        .collect::<Vec<_>>();
+    if !unregistered.is_empty() {
+        let recovered = recovered(&root, &home, &project, issue)?;
+        for (path, error) in unregistered {
+            if !recovered
+                .iter()
+                .any(|selection| context::scoped(&selection.scopes, path))
+            {
+                return Err(error.context(format!(
+                    "late local selection cannot adopt unregistered dirty path {path}"
+                )));
+            }
+        }
+    }
     project
         .selections
         .retain(|previous| previous.issue != issue || previous.branch != selection.branch);
     project.selections.push(selection);
+    let stranded = dirty
+        .iter()
+        .filter(|path| check_path(&root, &project, path).is_err())
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    ensure!(
+        stranded.is_empty(),
+        "local selection would leave dirty paths without a selected open local issue: {}; include them in --path",
+        stranded.join(", ")
+    );
     save(&root, &home, &mut project, Persistence::Local)
+}
+
+/// Earlier states of `project`, newest first, each linked from its successor by the sha256 of its record bytes.
+fn verified_history(root: &Path, home: &Path, project: &Project) -> Result<Vec<Project>> {
+    let state = path(root, home);
+    let history = state.with_extension("history");
+    ensure!(
+        crate::paths::canonical(&history)?.starts_with(crate::paths::canonical(
+            state.parent().context("local state parent missing")?
+        )?),
+        "local issue history escaped its owner directory"
+    );
+    let mut records = BTreeMap::new();
+    for entry in fs::read_dir(&history)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let bytes = fs::read(entry.path())?;
+            records.insert(crate::build_inputs::hex(&Sha256::digest(&bytes)), bytes);
+        }
+    }
+    let mut chain: Vec<Project> = Vec::new();
+    let mut revision = project.revision;
+    while let Some(digest) = chain
+        .last()
+        .map_or(&project.previous, |record| &record.previous)
+    {
+        revision = revision
+            .checked_sub(1)
+            .filter(|revision| *revision != 0)
+            .context("local issue history continues past its first revision")?;
+        let bytes = records
+            .get(digest)
+            .with_context(|| format!("local issue history lacks revision {revision}"))?;
+        let record: Project = serde_json::from_slice(bytes)
+            .with_context(|| format!("local issue history revision {revision} is unreadable"))?;
+        ensure!(
+            record.schema == SCHEMA
+                && record.revision == revision
+                && record.checkout == project.checkout
+                && record.common_git == project.common_git,
+            "local issue history revision {revision} belongs to another state"
+        );
+        chain.push(record);
+    }
+    ensure!(
+        revision == 1,
+        "local issue history stops before its first revision"
+    );
+    Ok(chain)
+}
+
+/// Earlier selections of an open `issue` on the current branch that the verified history holds with a still valid source.
+/// An unborn source counts only until a later state or the checkout shows a commit on the branch.
+fn recovered(root: &Path, home: &Path, project: &Project, issue: u64) -> Result<Vec<Selection>> {
+    let branch = context::branch(root)?;
+    let committed = |selections: &[Selection]| {
+        selections.iter().any(|selection| {
+            selection.branch == branch && matches!(selection.source, Source::Commit { .. })
+        })
+    };
+    let mut born = matches!(source(root)?, Source::Commit { .. }) || committed(&project.selections);
+    let mut recovered = Vec::new();
+    for record in verified_history(root, home, project)? {
+        born |= committed(&record.selections);
+        let open = record
+            .issues
+            .get(&issue)
+            .is_some_and(|issue| issue.status == Status::Open);
+        for selection in record.selections {
+            if !open || selection.issue != issue || selection.branch != branch {
+                continue;
+            }
+            let valid = match selection.source {
+                Source::Unborn => !born,
+                Source::Commit { .. } => current(root, &selection).is_ok(),
+            };
+            if valid {
+                recovered.push(selection);
+            }
+        }
+    }
+    Ok(recovered)
 }
 
 fn selection_paths(root: &Path) -> Result<Vec<String>> {

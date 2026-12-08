@@ -1535,6 +1535,178 @@ impl InitialImportFixture {
         Ok(())
     }
 
+    /// An unborn project whose signed initial import lists `main.rs` and `lib.rs` for issue 1.
+    fn imported_pair() -> Result<Self> {
+        let fixture = Self::new()?;
+        let root = fixture.project.path();
+        fs::write(root.join("lib.rs"), "pub fn library() {}\n")?;
+        git(root, &["add", "lib.rs"])?;
+        fixture.signer()?;
+        let scope = ["--issue", "1", "--path", "main.rs", "--path", "lib.rs"];
+        let preview = fixture.command(&["import-preview"])?.args(scope).output()?;
+        anyhow::ensure!(
+            preview.status.success(),
+            "{}",
+            String::from_utf8_lossy(&preview.stderr)
+        );
+        let preview: serde_json::Value = serde_json::from_slice(&preview.stdout)?;
+        let imported = fixture
+            .command(&["import"])?
+            .args(scope)
+            .args([
+                "--snapshot",
+                preview["snapshot"].as_str().context("snapshot")?,
+            ])
+            .output()?;
+        anyhow::ensure!(
+            imported.status.success(),
+            "{}",
+            String::from_utf8_lossy(&imported.stderr)
+        );
+        Ok(fixture)
+    }
+
+    fn select(&self, issue: &str, paths: &[&str]) -> Result<Output> {
+        let mut command = self.command(&["select", "--issue", issue])?;
+        for path in paths {
+            command.args(["--path", path]);
+        }
+        Ok(command.output()?)
+    }
+
+    /// Saves the next state with the first selection's scopes `from` replaced by `to`, as an earlier release saved a narrowing that left dirty paths unselected.
+    /// The new revision links to the old state bytes and has its history record, so `read` accepts it.
+    fn narrow_legacy(&self, from: &str, to: &str) -> Result<()> {
+        let state = self.state()?;
+        let saved = fs::read(&state)?;
+        let current: serde_json::Value = serde_json::from_slice(&saved)?;
+        let revision = current["revision"].as_u64().context("revision")?;
+        let text = std::str::from_utf8(&saved)?
+            .strip_suffix('\n')
+            .context("state newline")?;
+        let link = format!(
+            "\"revision\":{revision},\"previous\":{}",
+            serde_json::to_string(&current["previous"])?
+        );
+        let from = format!("\"scopes\":{from}");
+        anyhow::ensure!(
+            text.contains(&link) && text.contains(&from),
+            "unexpected state shape: {text}"
+        );
+        let narrowed = text
+            .replacen(
+                &link,
+                &format!(
+                    "\"revision\":{},\"previous\":\"{}\"",
+                    revision + 1,
+                    platform::build_inputs::hex(&Sha256::digest(&saved))
+                ),
+                1,
+            )
+            .replacen(&from, &format!("\"scopes\":{to}"), 1);
+        fs::write(
+            state.with_extension("history").join(format!(
+                "{}.json",
+                platform::build_inputs::hex(&Sha256::digest(narrowed.as_bytes()))
+            )),
+            format!("{narrowed}\n"),
+        )?;
+        fs::write(&state, format!("{narrowed}\n"))?;
+        Ok(())
+    }
+
+    fn strand_library(&self) -> Result<()> {
+        self.narrow_legacy(r#"["lib.rs","main.rs"]"#, r#"["main.rs"]"#)
+    }
+
+    /// An unborn project that imported `src`, added `src/later.rs` under that selection, and was then narrowed to `src/main.rs`.
+    fn stranded_addition() -> Result<Self> {
+        let fixture = Self::prepared()?;
+        let root = fixture.project.path();
+        fs::create_dir_all(root.join("src"))?;
+        fs::write(root.join("src/main.rs"), "fn main() {}\n")?;
+        git(root, &["add", "src/main.rs"])?;
+        fixture.signer()?;
+        let scope = ["--issue", "1", "--path", "src"];
+        let preview = fixture.command(&["import-preview"])?.args(scope).output()?;
+        anyhow::ensure!(
+            preview.status.success(),
+            "{}",
+            String::from_utf8_lossy(&preview.stderr)
+        );
+        let preview: serde_json::Value = serde_json::from_slice(&preview.stdout)?;
+        let imported = fixture
+            .command(&["import"])?
+            .args(scope)
+            .args([
+                "--snapshot",
+                preview["snapshot"].as_str().context("snapshot")?,
+            ])
+            .output()?;
+        anyhow::ensure!(
+            imported.status.success(),
+            "{}",
+            String::from_utf8_lossy(&imported.stderr)
+        );
+        fs::write(root.join("src/later.rs"), "pub fn later() {}\n")?;
+        git(root, &["add", "src/later.rs"])?;
+        fixture.narrow_legacy(r#"["src"]"#, r#"["src/main.rs"]"#)?;
+        Ok(fixture)
+    }
+
+    /// Replaces `from` by `to` in the record of `revision` and relinks every later record and the state to the changed bytes.
+    fn relink_history(&self, revision: u64, from: &str, to: &str) -> Result<()> {
+        let mut records = std::collections::BTreeMap::new();
+        for record in self.history()? {
+            let bytes = fs::read(&record)?;
+            let parsed: serde_json::Value = serde_json::from_slice(&bytes)?;
+            records.insert(
+                parsed["revision"].as_u64().context("revision")?,
+                (record, bytes),
+            );
+        }
+        let mut link = None;
+        let mut latest = Vec::new();
+        for (number, (record, bytes)) in records.range(revision..) {
+            let text = std::str::from_utf8(bytes)?
+                .strip_suffix('\n')
+                .context("record newline")?;
+            let changed = match &link {
+                None => text.replacen(from, to, 1),
+                Some((old, new)) => text.replacen(
+                    &format!("\"previous\":\"{old}\""),
+                    &format!("\"previous\":\"{new}\""),
+                    1,
+                ),
+            };
+            anyhow::ensure!(changed != text, "record {number} kept its bytes");
+            latest = format!("{changed}\n").into_bytes();
+            link = Some((
+                platform::build_inputs::hex(&Sha256::digest(bytes)),
+                platform::build_inputs::hex(&Sha256::digest(&latest)),
+            ));
+            fs::remove_file(record)?;
+            fs::write(
+                record.with_file_name(format!(
+                    "{}.json",
+                    platform::build_inputs::hex(&Sha256::digest(changed.as_bytes()))
+                )),
+                &latest,
+            )?;
+        }
+        fs::write(self.state()?, latest)?;
+        Ok(())
+    }
+
+    /// The history records of the local state, sorted by path.
+    fn history(&self) -> Result<Vec<PathBuf>> {
+        let mut records = fs::read_dir(self.state()?.with_extension("history"))?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        records.sort();
+        Ok(records)
+    }
+
     fn state(&self) -> Result<PathBuf> {
         fs::read_dir(
             self.home
@@ -2102,6 +2274,362 @@ fn initial_import_ignores_only_selections_whose_source_commits_no_longer_exist()
         stored["selections"].as_array().context("selections")?.len(),
         1
     );
+    Ok(())
+}
+
+#[test]
+fn a_local_selection_recovers_paths_that_a_legacy_narrowing_stranded() -> Result<()> {
+    let fixture = InitialImportFixture::imported_pair()?;
+    let root = fixture.project.path();
+    let home = fixture.home.path();
+    fs::write(
+        root.join("main.rs"),
+        "fn main() { println!(\"changed after import\"); }\n",
+    )?;
+    git(root, &["add", "main.rs"])?;
+    fixture.strand_library()?;
+    let stranded = fixture.command(&["check"])?.output()?;
+    assert!(!stranded.status.success());
+    assert!(
+        String::from_utf8_lossy(&stranded.stderr)
+            .contains("path lib.rs lacks a selected open local issue"),
+        "{}",
+        String::from_utf8_lossy(&stranded.stderr)
+    );
+    let state = fixture.state()?;
+    let before = fs::read(&state)?;
+    let uncovered = fixture.select("1", &["main.rs"])?;
+    assert!(!uncovered.status.success());
+    let cause = refusal(&uncovered)["cause"]
+        .as_str()
+        .context("refusal cause")?
+        .to_owned();
+    assert!(
+        cause.contains("lib.rs") && cause.contains("--path"),
+        "{cause}"
+    );
+    assert_eq!(fs::read(&state)?, before);
+    let recovered = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    let checked = fixture.command(&["check"])?.output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    platform::issue_context::guard_for(root, &[PathBuf::from("lib.rs")], home)?;
+    let state: serde_json::Value = serde_json::from_slice(&fs::read(fixture.state()?)?)?;
+    assert_ne!(
+        state["imports"][0]["baseline"]["tree"],
+        git(root, &["write-tree"])?
+    );
+    assert_eq!(
+        platform::local_issues::source(root)?,
+        platform::local_issues::Source::Unborn
+    );
+    Ok(())
+}
+
+#[test]
+fn a_local_selection_refuses_a_narrowing_that_strands_dirty_paths() -> Result<()> {
+    let fixture = InitialImportFixture::imported_pair()?;
+    let state = fixture.state()?;
+    let before = fs::read(&state)?;
+    let narrowed = fixture.select("1", &["main.rs"])?;
+    assert!(!narrowed.status.success());
+    let cause = refusal(&narrowed)["cause"]
+        .as_str()
+        .context("refusal cause")?
+        .to_owned();
+    assert!(
+        cause.contains("lib.rs") && cause.contains("--path") && !cause.contains("main.rs"),
+        "{cause}"
+    );
+    assert_eq!(fs::read(&state)?, before);
+    assert!(fixture.command(&["check"])?.output()?.status.success());
+    let repeated = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(
+        repeated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repeated.stderr)
+    );
+    let broadened = fixture.select("1", &["main.rs", "lib.rs", "future.rs"])?;
+    assert!(
+        broadened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&broadened.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_local_selection_still_refuses_dirty_paths_that_no_earlier_selection_held() -> Result<()> {
+    let fixture = InitialImportFixture::imported_pair()?;
+    let root = fixture.project.path();
+    fixture.strand_library()?;
+    let body = fixture.home.path().join("issue.md");
+    assert!(
+        fixture
+            .command(&["create", "--title", "Preserve another scope", "--body-file"])?
+            .arg(body)
+            .output()?
+            .status
+            .success()
+    );
+    fs::write(root.join("later.rs"), "pub fn later() {}\n")?;
+    git(root, &["add", "later.rs"])?;
+    let state = fixture.state()?;
+    let before = fs::read(&state)?;
+    let late = fixture.select("1", &["main.rs", "lib.rs", "later.rs"])?;
+    assert!(!late.status.success());
+    assert!(
+        String::from_utf8_lossy(&late.stderr).contains("unregistered dirty path later.rs"),
+        "{}",
+        String::from_utf8_lossy(&late.stderr)
+    );
+    git(root, &["rm", "--cached", "--quiet", "later.rs"])?;
+    fs::remove_file(root.join("later.rs"))?;
+    let other_issue = fixture.select("2", &["main.rs", "lib.rs"])?;
+    assert!(!other_issue.status.success());
+    assert!(
+        String::from_utf8_lossy(&other_issue.stderr).contains("unregistered dirty path lib.rs"),
+        "{}",
+        String::from_utf8_lossy(&other_issue.stderr)
+    );
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/other"])?;
+    let other_branch = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(!other_branch.status.success());
+    assert!(
+        String::from_utf8_lossy(&other_branch.stderr).contains("unregistered dirty path"),
+        "{}",
+        String::from_utf8_lossy(&other_branch.stderr)
+    );
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/main"])?;
+    assert_eq!(fs::read(&state)?, before);
+    Ok(())
+}
+
+#[test]
+fn a_local_selection_stops_recovering_unborn_selections_after_the_first_commit() -> Result<()> {
+    let fixture = InitialImportFixture::imported_pair()?;
+    let root = fixture.project.path();
+    git(root, &["commit", "--quiet", "-m", "feat: preserve source"])?;
+    let narrowed = fixture.select("1", &["main.rs"])?;
+    assert!(
+        narrowed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&narrowed.stderr)
+    );
+    fs::write(root.join("lib.rs"), "pub fn library() { /* repaired */ }\n")?;
+    let state = fixture.state()?;
+    let before = fs::read(&state)?;
+    let late = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(!late.status.success());
+    assert!(
+        String::from_utf8_lossy(&late.stderr).contains("unregistered dirty path lib.rs"),
+        "{}",
+        String::from_utf8_lossy(&late.stderr)
+    );
+    assert_eq!(fs::read(&state)?, before);
+    assert!(!fixture.command(&["check"])?.output()?.status.success());
+    git(root, &["checkout", "--quiet", "--detach"])?;
+    git(root, &["branch", "--delete", "main"])?;
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/main"])?;
+    assert_eq!(
+        platform::local_issues::source(root)?,
+        platform::local_issues::Source::Unborn
+    );
+    let reborn = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(!reborn.status.success());
+    assert!(
+        String::from_utf8_lossy(&reborn.stderr).contains("unregistered dirty path lib.rs"),
+        "{}",
+        String::from_utf8_lossy(&reborn.stderr)
+    );
+    assert_eq!(fs::read(&state)?, before);
+    Ok(())
+}
+
+#[test]
+fn a_full_local_selection_recovers_paths_added_under_an_earlier_selection() -> Result<()> {
+    let fixture = InitialImportFixture::stranded_addition()?;
+    let root = fixture.project.path();
+    let home = fixture.home.path();
+    let stranded = fixture.command(&["check"])?.output()?;
+    assert!(
+        String::from_utf8_lossy(&stranded.stderr)
+            .contains("path src/later.rs lacks a selected open local issue"),
+        "{}",
+        String::from_utf8_lossy(&stranded.stderr)
+    );
+    let staged = git(root, &["diff", "--cached", "--name-only"])?;
+    assert!(
+        fixture
+            .command(&["status", "--issue", "1", "--state", "closed"])?
+            .output()?
+            .status
+            .success()
+    );
+    assert!(!fixture.select("1", &["src"])?.status.success());
+    assert!(
+        fixture
+            .command(&["status", "--issue", "1", "--state", "open"])?
+            .output()?
+            .status
+            .success()
+    );
+    let recovered = fixture.select("1", &["src"])?;
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    let checked = fixture.command(&["check"])?.output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    platform::issue_context::guard_for(root, &[PathBuf::from("src/later.rs")], home)?;
+    assert_eq!(git(root, &["diff", "--cached", "--name-only"])?, staged);
+    Ok(())
+}
+
+#[test]
+fn local_selection_recovery_refuses_unverifiable_or_unchained_history() -> Result<()> {
+    let fixture = InitialImportFixture::stranded_addition()?;
+    let root = fixture.project.path();
+    let state = fixture.state()?;
+    let before = fs::read(&state)?;
+    let forged = {
+        let mut current: serde_json::Value = serde_json::from_slice(&before)?;
+        current["selections"][0]["scopes"] = serde_json::json!(["extra.rs", "src"]);
+        serde_json::to_vec(&current)?
+    };
+    let unchained = state.with_extension("history").join(format!(
+        "{}.json",
+        platform::build_inputs::hex(&Sha256::digest(&forged))
+    ));
+    fs::write(&unchained, [forged.as_slice(), b"\n"].concat())?;
+    fs::write(root.join("extra.rs"), "pub fn extra() {}\n")?;
+    git(root, &["add", "extra.rs"])?;
+    let adopted = fixture.select("1", &["src", "extra.rs"])?;
+    assert!(!adopted.status.success());
+    assert!(
+        String::from_utf8_lossy(&adopted.stderr).contains("unregistered dirty path extra.rs"),
+        "{}",
+        String::from_utf8_lossy(&adopted.stderr)
+    );
+    git(root, &["rm", "--cached", "--quiet", "extra.rs"])?;
+    fs::remove_file(root.join("extra.rs"))?;
+    fs::remove_file(unchained)?;
+    let current: serde_json::Value = serde_json::from_slice(&before)?;
+    let latest = current["revision"].as_u64().context("revision")?;
+    let mut earlier = 0;
+    for record in fixture.history()? {
+        let original = fs::read(&record)?;
+        let revision: serde_json::Value = serde_json::from_slice(&original)?;
+        if revision["revision"].as_u64() == Some(latest) {
+            continue;
+        }
+        earlier += 1;
+        fs::write(&record, [original.as_slice(), b" "].concat())?;
+        let altered = fixture.select("1", &["src"])?;
+        fs::remove_file(&record)?;
+        let missing = fixture.select("1", &["src"])?;
+        fs::write(&record, &original)?;
+        for refused in [altered, missing] {
+            assert!(!refused.status.success(), "{record:?}");
+            assert!(
+                String::from_utf8_lossy(&refused.stderr).contains("local issue history"),
+                "{}",
+                String::from_utf8_lossy(&refused.stderr)
+            );
+        }
+        assert_eq!(fs::read(&state)?, before);
+    }
+    assert_eq!(earlier, latest - 1);
+    let snapshot = fixture
+        .history()?
+        .into_iter()
+        .map(|record| Ok((fs::read(&record)?, record)))
+        .collect::<Result<Vec<_>>>()?;
+    let checkout = current["checkout"].as_str().context("checkout")?;
+    fixture.relink_history(
+        latest - 1,
+        &format!("\"checkout\":{}", serde_json::to_string(checkout)?),
+        &format!(
+            "\"checkout\":{}",
+            serde_json::to_string(&format!("{checkout}-elsewhere"))?
+        ),
+    )?;
+    assert!(fixture.command(&["status"])?.output()?.status.success());
+    let unrelated = fixture.select("1", &["src"])?;
+    assert!(!unrelated.status.success());
+    assert!(
+        String::from_utf8_lossy(&unrelated.stderr).contains(&format!(
+            "local issue history revision {} belongs to another state",
+            latest - 1
+        )),
+        "{}",
+        String::from_utf8_lossy(&unrelated.stderr)
+    );
+    for record in fixture.history()? {
+        fs::remove_file(record)?;
+    }
+    for (bytes, record) in snapshot {
+        fs::write(record, bytes)?;
+    }
+    fs::write(&state, &before)?;
+    let recovered = fixture.select("1", &["src"])?;
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_local_selection_recovers_a_committed_selection_from_history() -> Result<()> {
+    let fixture = InitialImportFixture::imported_pair()?;
+    let root = fixture.project.path();
+    git(root, &["commit", "--quiet", "-m", "feat: preserve source"])?;
+    assert!(fixture.command(&["check"])?.output()?.status.success());
+    let narrowed = fixture.select("1", &["main.rs"])?;
+    assert!(
+        narrowed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&narrowed.stderr)
+    );
+    fs::write(root.join("lib.rs"), "pub fn library() { /* repaired */ }\n")?;
+    assert!(!fixture.command(&["check"])?.output()?.status.success());
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    git(root, &["checkout", "--quiet", "--detach"])?;
+    git(root, &["branch", "--delete", "main"])?;
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/main"])?;
+    let state = fixture.state()?;
+    let before = fs::read(&state)?;
+    let detached = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(!detached.status.success());
+    assert!(
+        String::from_utf8_lossy(&detached.stderr).contains("unregistered dirty path"),
+        "{}",
+        String::from_utf8_lossy(&detached.stderr)
+    );
+    assert_eq!(fs::read(&state)?, before);
+    git(root, &["update-ref", "refs/heads/main", head.trim()])?;
+    let recovered = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    assert!(fixture.command(&["check"])?.output()?.status.success());
     Ok(())
 }
 
