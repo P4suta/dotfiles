@@ -82,6 +82,33 @@ pub fn unattended(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// The empty file that replaces the global and system mise configuration for a project installation.
+const EMPTY_MISE_CONFIG: &str = "empty-mise-config.toml";
+
+/// The tools a scratch installation provides, which decides the configuration mise reads and whether it may update a lockfile.
+#[derive(Clone, Copy, Debug)]
+enum Installation {
+    /// The rendered profile's tools, whose global configuration has no committed lockfile.
+    Profile,
+    /// The candidate's own tools, which install from its committed lockfile and leave the protected source unchanged.
+    Project,
+}
+
+impl Installation {
+    fn invocation(self) -> &'static str {
+        match (self, cfg!(windows)) {
+            (Self::Profile, true) => {
+                "& (Join-Path $env:USERPROFILE '.local/bin/dotfiles.exe') mise-install -y"
+            }
+            (Self::Project, true) => {
+                "& (Join-Path $env:USERPROFILE '.local/bin/dotfiles.exe') mise-install --locked -y"
+            }
+            (Self::Profile, false) => "\"$HOME/.local/bin/dotfiles\" mise-install -y",
+            (Self::Project, false) => "\"$HOME/.local/bin/dotfiles\" mise-install --locked -y",
+        }
+    }
+}
+
 /// Owned destinations for candidate files and every installer write.
 #[derive(Debug)]
 pub struct Scratch {
@@ -439,16 +466,30 @@ impl Scratch {
         Ok(())
     }
 
-    fn install(&self, directory: &Path) -> Result<()> {
-        let invocation = if cfg!(windows) {
-            "& (Join-Path $env:USERPROFILE '.local/bin/dotfiles.exe') mise-install -y"
-        } else {
-            "\"$HOME/.local/bin/dotfiles\" mise-install -y"
-        };
-        let command = self.toolchain_command(directory, invocation)?;
+    fn install(&self, directory: &Path, installation: Installation) -> Result<()> {
+        let command =
+            self.installation_command(directory, installation, installation.invocation())?;
         let status = platform::process::mise_install(command)?.status()?;
         ensure!(status.success(), "mise install failed with {status}");
         Ok(())
+    }
+
+    /// Project tools read only the candidate's configuration, because its lockfile covers none of the rendered profile's tools.
+    fn installation_command(
+        &self,
+        directory: &Path,
+        installation: Installation,
+        invocation: &str,
+    ) -> Result<Command> {
+        let mut command = self.toolchain_command(directory, invocation)?;
+        if matches!(installation, Installation::Project) {
+            let empty = self.scope.path().join(EMPTY_MISE_CONFIG);
+            fs::write(&empty, "")?;
+            command
+                .env("MISE_GLOBAL_CONFIG_FILE", &empty)
+                .env("MISE_SYSTEM_CONFIG_FILE", &empty);
+        }
+        Ok(command)
     }
 
     fn toolchain_command(&self, directory: &Path, invocation: &str) -> Result<Command> {
@@ -669,8 +710,12 @@ pub fn check(root: &Path, home: &Path) -> Report {
                 renderer.as_deref().context("host renderer")?,
             )
         });
-        candidate.run("host.toolchain", || scratch.install(&scratch.home));
-        candidate.run("host.project-tools", || scratch.install(root));
+        candidate.run("host.toolchain", || {
+            scratch.install(&scratch.home, Installation::Profile)
+        });
+        candidate.run("host.project-tools", || {
+            scratch.install(root, Installation::Project)
+        });
         for url in PUBLIC_SOURCES {
             candidate.run(url, || scratch.fetch(url));
         }
@@ -717,6 +762,20 @@ pub fn shell(command: &str) -> Result<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_tools_install_from_the_committed_lockfile_and_profile_tools_keep_updating() {
+        let project = Installation::Project.invocation();
+        let profile = Installation::Profile.invocation();
+        assert!(project.ends_with("mise-install --locked -y"), "{project}");
+        assert!(profile.ends_with("mise-install -y"), "{profile}");
+        assert!(!profile.contains("--locked"), "{profile}");
+        assert_eq!(
+            project.replace(" --locked", ""),
+            profile,
+            "both installations run the same installed command"
+        );
+    }
 
     #[test]
     #[cfg(unix)]
@@ -991,10 +1050,9 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn candidate_mise_reads_only_the_rendered_global_and_current_project() -> Result<()> {
-        let scope = tempfile::tempdir()?;
-        let config = scope.path().join("chezmoi.toml");
+    /// A scratch home whose applied profile pins Python globally, beside a project that pins only uv.
+    fn rendered_profile_and_project(scope: &Path) -> Result<(Scratch, PathBuf)> {
+        let config = scope.join("chezmoi.toml");
         fs::write(
             &config,
             format!(
@@ -1002,18 +1060,18 @@ mod tests {
                 crate::profiles::native_profile()?.name()
             ),
         )?;
-        let source = scope.path().join("candidate");
+        let source = scope.join("candidate");
         fs::create_dir_all(source.join("dot_config/mise"))?;
         fs::write(
             source.join("dot_config/mise/config.toml"),
             "[tools]\npython = '3.14.8'\n",
         )?;
-        fs::create_dir_all(scope.path().join(".config/mise"))?;
+        fs::create_dir_all(scope.join(".config/mise"))?;
         fs::write(
-            scope.path().join(".config/mise/config.toml"),
+            scope.join(".config/mise/config.toml"),
             "[tools]\npython = 'invalid-ancestor-version'\n",
         )?;
-        let project = scope.path().join("project");
+        let project = scope.join("project");
         fs::create_dir(&project)?;
         let project = platform::paths::canonical(&project)?;
         fs::write(project.join("mise.toml"), "[tools]\nuv = '0.12.22'\n")?;
@@ -1023,16 +1081,38 @@ mod tests {
             "apply",
             Path::new(platform::tool::Tool::Chezmoi.program()),
         )?;
-        let output = scratch
-            .toolchain_command(&project, "mise ls --json")?
-            .output()?;
+        Ok((scratch, project))
+    }
+
+    fn listed_tools(mut command: Command) -> Result<serde_json::Map<String, serde_json::Value>> {
+        let output = command.output()?;
         ensure!(
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let tools: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_slice(&output.stdout)?;
+        Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
+    #[test]
+    fn project_installation_reads_only_the_candidate_configuration() -> Result<()> {
+        let scope = tempfile::tempdir()?;
+        let (scratch, project) = rendered_profile_and_project(scope.path())?;
+        let tools = listed_tools(scratch.installation_command(
+            &project,
+            Installation::Project,
+            "mise ls --json",
+        )?)?;
+        assert_eq!(tools.keys().collect::<Vec<_>>(), ["uv"]);
+        assert_eq!(tools["uv"][0]["requested_version"], "0.12.22");
+        Ok(())
+    }
+
+    #[test]
+    fn candidate_mise_reads_only_the_rendered_global_and_current_project() -> Result<()> {
+        let scope = tempfile::tempdir()?;
+        let (scratch, project) = rendered_profile_and_project(scope.path())?;
+        let tools = listed_tools(scratch.toolchain_command(&project, "mise ls --json")?)?;
         assert_eq!(tools.len(), 2);
         assert_eq!(tools["python"][0]["requested_version"], "3.14.8");
         assert_eq!(

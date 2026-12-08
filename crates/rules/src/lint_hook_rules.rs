@@ -89,17 +89,15 @@ pub enum ShellSyntax {
 }
 
 fn position_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut end = start;
     let mut positive = false;
     let mut unknown = false;
-    while let Some(byte) = bytes.get(end) {
+    for (end, byte) in bytes.iter().enumerate().skip(start) {
         match byte {
             b'?' if end == start => unknown = true,
             b'0'..=b'9' if !unknown => positive |= *byte != b'0',
             b':' if positive || unknown => return Some(end + 1),
             _ => return None,
         }
-        end += 1;
     }
     None
 }
@@ -112,10 +110,10 @@ fn located_diagnostic(diagnostic: &str) -> bool {
     let Some(reason) = position_end(bytes, column) else {
         return false;
     };
-    bytes.get(reason) == Some(&b' ')
-        && diagnostic
-            .get(reason + 1..)
-            .is_some_and(|reason| reason.chars().any(|character| !character.is_whitespace()))
+    diagnostic
+        .get(reason..)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .is_some_and(|reason| reason.chars().any(|character| !character.is_whitespace()))
 }
 
 #[must_use]
@@ -137,9 +135,17 @@ pub enum Admission {
     Block,
 }
 
+/// The split of `str::rsplit_once` at an ASCII separator, found by byte position, which Kani checks far faster than a character search.
+fn rsplit_once_ascii(text: &str, separator: impl Fn(u8) -> bool) -> Option<(&str, &str)> {
+    let index = text.as_bytes().iter().rposition(|byte| separator(*byte))?;
+    let (before, after) = text.split_at_checked(index)?;
+    Some((before, after.get(1..)?))
+}
+
 #[must_use]
 pub fn classify(path: &str, first_line: &str) -> FileType {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let name = rsplit_once_ascii(path, |byte| byte == b'/' || byte == b'\\')
+        .map_or(path, |(_, name)| name);
     if name.starts_with("modify_") && first_line.trim() == "{{- /* chezmoi:modify-template */ -}}" {
         return FileType::Other;
     }
@@ -153,13 +159,15 @@ pub fn classify(path: &str, first_line: &str) -> FileType {
         } else {
             interpreter
         };
-        match interpreter.rsplit('/').next().unwrap_or_default() {
+        match rsplit_once_ascii(interpreter, |byte| byte == b'/')
+            .map_or(interpreter, |(_, name)| name)
+        {
             "zsh" => return FileType::Zsh,
             "sh" | "bash" | "dash" | "ksh" => return FileType::Shell,
             _ => {}
         }
     }
-    match name.rsplit_once('.') {
+    match rsplit_once_ascii(name, |byte| byte == b'.') {
         Some((_, "sh" | "bash")) => FileType::Shell,
         Some((_, "zsh")) => FileType::Zsh,
         Some((_, "py" | "pyi")) => FileType::Python,
@@ -304,18 +312,130 @@ pub enum BashFeature {
     AppendStderr,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Command {
+    Prefix,
+    Declaration,
+    Other,
+}
+
+/// The unquoted words of a line, which stay slices of the line because quoting turns each character it hides into a space.
+#[derive(Debug)]
+struct Code<'a> {
+    line: &'a str,
+    word: Option<(usize, usize)>,
+    command: Command,
+    recent: [char; 2],
+}
+
+impl Code<'_> {
+    fn push(&mut self, character: char, index: usize, found: &mut Vec<BashFeature>) {
+        let [before, last] = self.recent;
+        if last == '|' && character == '&' {
+            found.push(BashFeature::PipeStderr);
+        }
+        if before == '&' && last == '>' && character == '>' {
+            found.push(BashFeature::AppendStderr);
+        }
+        self.recent = [last, character];
+        if matches!(character, ';' | '|' | '&' | '(' | ')') {
+            self.end_word(found);
+            self.command = Command::Prefix;
+        } else if character.is_whitespace() {
+            self.end_word(found);
+        } else {
+            let start = self.word.map_or(index, |(start, _)| start);
+            self.word = Some((start, index + character.len_utf8()));
+        }
+    }
+
+    fn end_word(&mut self, found: &mut Vec<BashFeature>) {
+        let Some(word) = self
+            .word
+            .take()
+            .and_then(|(start, end)| self.line.get(start..end))
+        else {
+            return;
+        };
+        match self.command {
+            Command::Prefix
+                if word.contains('=')
+                    || matches!(word, "command" | "builtin" | "exec" | "then" | "do") => {}
+            Command::Prefix => {
+                if word == "mapfile" {
+                    found.push(BashFeature::Mapfile);
+                }
+                if word == "readarray" {
+                    found.push(BashFeature::Readarray);
+                }
+                self.command = if matches!(word, "declare" | "typeset" | "local" | "readonly") {
+                    Command::Declaration
+                } else {
+                    Command::Other
+                };
+            }
+            Command::Declaration => {
+                if word.starts_with('-') && word.contains('A') {
+                    found.push(BashFeature::AssociativeArray);
+                }
+            }
+            Command::Other => {}
+        }
+    }
+}
+
+/// The text outside single quotes, where each `${` opens an expansion that only the next `}` completes.
+#[derive(Debug)]
+struct Expansion {
+    previous: char,
+    open: Option<(bool, bool)>,
+}
+
+impl Expansion {
+    fn push(&mut self, character: char, found: &mut Vec<BashFeature>) {
+        let previous = core::mem::replace(&mut self.previous, character);
+        if previous == '$' && character == '{' {
+            self.open = Some((false, false));
+        } else if let Some((lowercase, uppercase)) = self.open {
+            if character == '}' {
+                if lowercase {
+                    found.push(BashFeature::Lowercase);
+                }
+                if uppercase {
+                    found.push(BashFeature::Uppercase);
+                }
+                self.open = None;
+            } else {
+                self.open = Some((
+                    lowercase || (previous == ',' && character == ','),
+                    uppercase || (previous == '^' && character == '^'),
+                ));
+            }
+        }
+    }
+}
+
 #[must_use]
 pub fn bash4_features(line: &str) -> Vec<BashFeature> {
-    let mut code = String::new();
-    let mut expansions = String::new();
+    let mut found = Vec::new();
+    let mut code = Code {
+        line,
+        word: None,
+        command: Command::Prefix,
+        recent: [' '; 2],
+    };
+    let mut expansion = Expansion {
+        previous: ' ',
+        open: None,
+    };
     let mut single = false;
     let mut double = false;
     let mut escaped = false;
-    for character in line.chars() {
+    for (index, character) in line.char_indices() {
         if escaped {
             escaped = false;
-            code.push(' ');
-            expansions.push(' ');
+            code.push(' ', index, &mut found);
+            expansion.push(' ', &mut found);
             continue;
         }
         if character == '\\' && !single {
@@ -324,75 +444,37 @@ pub fn bash4_features(line: &str) -> Vec<BashFeature> {
         }
         if character == '\'' && !double {
             single = !single;
-            code.push(' ');
+            code.push(' ', index, &mut found);
             continue;
         }
         if character == '"' && !single {
             double = !double;
-            code.push(' ');
+            code.push(' ', index, &mut found);
             continue;
         }
         if !single && !double && character == '#' {
             break;
         }
-        code.push(if single || double { ' ' } else { character });
-        expansions.push(if single { ' ' } else { character });
+        code.push(
+            if single || double { ' ' } else { character },
+            index,
+            &mut found,
+        );
+        expansion.push(if single { ' ' } else { character }, &mut found);
     }
-    let commands: Vec<_> = code
-        .split([';', '|', '&', '(', ')'])
-        .map(|command| {
-            command
-                .split_whitespace()
-                .skip_while(|word| {
-                    word.contains('=')
-                        || matches!(*word, "command" | "builtin" | "exec" | "then" | "do")
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let mut found = Vec::new();
-    if commands
-        .iter()
-        .any(|words| words.first() == Some(&"mapfile"))
-    {
-        found.push(BashFeature::Mapfile);
-    }
-    if commands
-        .iter()
-        .any(|words| words.first() == Some(&"readarray"))
-    {
-        found.push(BashFeature::Readarray);
-    }
-    if commands.iter().any(|words| {
-        words
-            .first()
-            .is_some_and(|word| matches!(*word, "declare" | "typeset" | "local" | "readonly"))
-            && words
-                .iter()
-                .skip(1)
-                .any(|word| word.starts_with('-') && word.contains('A'))
-    }) {
-        found.push(BashFeature::AssociativeArray);
-    }
-    if expansions.split("${").skip(1).any(|part| {
-        part.split_once('}')
-            .is_some_and(|(expansion, _)| expansion.contains(",,"))
-    }) {
-        found.push(BashFeature::Lowercase);
-    }
-    if expansions.split("${").skip(1).any(|part| {
-        part.split_once('}')
-            .is_some_and(|(expansion, _)| expansion.contains("^^"))
-    }) {
-        found.push(BashFeature::Uppercase);
-    }
-    if code.contains("|&") {
-        found.push(BashFeature::PipeStderr);
-    }
-    if code.contains("&>>") {
-        found.push(BashFeature::AppendStderr);
-    }
-    found
+    code.end_word(&mut found);
+    [
+        BashFeature::Mapfile,
+        BashFeature::Readarray,
+        BashFeature::AssociativeArray,
+        BashFeature::Lowercase,
+        BashFeature::Uppercase,
+        BashFeature::PipeStderr,
+        BashFeature::AppendStderr,
+    ]
+    .into_iter()
+    .filter(|feature| found.contains(feature))
+    .collect()
 }
 
 #[cfg(any(test, kani))]
@@ -439,6 +521,46 @@ mod proofs {
         kani::cover!(biome_source(declared, installed) == BiomeSource::Missing);
         kani::cover!(biome_source(declared, installed) == BiomeSource::Project);
         kani::cover!(biome_source(declared, installed) == BiomeSource::Global);
+    }
+
+    #[test]
+    fn a_located_diagnostic_needs_two_positions_and_a_reason() {
+        for (diagnostic, located) in [
+            ("1:2: unexpected token", true),
+            ("?:?: unexpected token", true),
+            ("10:20: unexpected token", true),
+            ("10:0: unexpected token", false),
+            ("1:2:", false),
+            ("1:2:    ", false),
+            ("1:2:x", false),
+            ("0:0: unexpected token", false),
+            ("1?:2: unexpected token", false),
+            ("?1:2: unexpected token", false),
+            ("1: unexpected token", false),
+        ] {
+            assert_eq!(
+                shell_syntax(Outcome::Findings, diagnostic),
+                if located {
+                    ShellSyntax::Rejected
+                } else {
+                    ShellSyntax::Unavailable
+                },
+                "{diagnostic}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_env_shebang_names_the_first_word_that_is_neither_a_flag_nor_an_assignment() {
+        for line in [
+            "#!/usr/bin/env bash",
+            "#!/usr/bin/env -S bash",
+            "#!/usr/bin/env MODE=check bash",
+            "#!/usr/bin/env -i MODE=check sh -e",
+        ] {
+            assert_eq!(classify("script", line), FileType::Shell, "{line}");
+        }
+        assert_eq!(classify("script", "#!/usr/bin/env -S zsh"), FileType::Zsh);
     }
 
     #[test]
@@ -582,7 +704,10 @@ mod proofs {
             ),
             ("modify_x.toml", "", FileType::Toml),
         ] {
-            assert_eq!(classify(path, line), expected);
+            let kind = classify(path, line);
+            assert_eq!(kind, expected);
+            kani::cover!(kind == FileType::Zsh);
+            kani::cover!(kind == FileType::Toml);
         }
     }
 
@@ -590,11 +715,12 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(16)]
     fn unresolved_variables_never_become_literal_paths() {
-        assert_eq!(resolve_script("$f", &[]), ScriptPath::Unresolved);
-        assert_eq!(
-            resolve_script("$f", &[("f", "x.sh")]),
-            ScriptPath::Literal(String::from("x.sh"))
-        );
+        let unresolved = resolve_script("$f", &[]);
+        let literal = resolve_script("$f", &[("f", "x.sh")]);
+        assert_eq!(unresolved, ScriptPath::Unresolved);
+        assert_eq!(literal, ScriptPath::Literal(String::from("x.sh")));
+        kani::cover!(unresolved == ScriptPath::Unresolved);
+        kani::cover!(literal != ScriptPath::Unresolved);
     }
 
     pub fn spec_script_argument(xargs: bool, input: ScriptInput, inline: bool) {
@@ -623,9 +749,14 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(32)]
     fn bash4_features_distinguish_comments_and_commands() {
-        assert!(bash4_features("mapfile a").contains(&BashFeature::Mapfile));
-        assert_eq!(bash4_features("# mapfile a"), []);
-        assert_eq!(bash4_features("echo 'mapfile'"), []);
+        let command = bash4_features("mapfile a");
+        let comment = bash4_features("# mapfile a");
+        let quoted = bash4_features("echo 'mapfile'");
+        assert!(command.contains(&BashFeature::Mapfile));
+        assert_eq!(comment, []);
+        assert_eq!(quoted, []);
+        kani::cover!(command.contains(&BashFeature::Mapfile));
+        kani::cover!(comment.is_empty());
     }
 }
 
@@ -716,6 +847,29 @@ mod tests {
             ("a.yml", "", FileType::Other),
         ] {
             assert_eq!(classify(path, line), kind, "{path}: {line}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri takes minutes over every short path")]
+    fn an_ascii_split_matches_the_last_separator_of_the_standard_library() {
+        const TOKENS: [&str; 5] = ["a", ".", "/", "\\", "é"];
+        let alphabet: Vec<u8> = (0..).zip(TOKENS).map(|(index, _)| index).collect();
+        for word in crate::domain::words(&alphabet, 5) {
+            let text: String = word
+                .iter()
+                .filter_map(|&index| TOKENS.get(usize::from(index)).copied())
+                .collect();
+            assert_eq!(
+                rsplit_once_ascii(&text, |byte| byte == b'.'),
+                text.rsplit_once('.'),
+                "{text:?}"
+            );
+            assert_eq!(
+                rsplit_once_ascii(&text, |byte| byte == b'/' || byte == b'\\'),
+                text.rsplit_once(['/', '\\']),
+                "{text:?}"
+            );
         }
     }
 
@@ -848,5 +1002,181 @@ mod tests {
             bash4_features("declare -Ag values"),
             [BashFeature::AssociativeArray]
         );
+    }
+
+    #[test]
+    fn quotes_escapes_and_comments_decide_which_words_are_commands() {
+        for (line, expected) in [
+            ("echo \\#; mapfile a", true),
+            ("echo 'a#b'; mapfile a", true),
+            ("echo \"a#b\"; mapfile a", true),
+            ("echo \"it's\"; mapfile a", true),
+            ("echo 'a; mapfile b'", false),
+            ("echo \"a; mapfile b\"", false),
+            ("echo ok # ; mapfile a", false),
+            ("command mapfile a", true),
+            ("MODE=1 mapfile a", true),
+        ] {
+            assert_eq!(
+                bash4_features(line).contains(&BashFeature::Mapfile),
+                expected,
+                "{line}"
+            );
+        }
+    }
+
+    /// The buffered scan that copies the code and the expansions of a line before splitting them.
+    fn buffered_bash4_features(line: &str) -> Vec<BashFeature> {
+        let mut code = String::new();
+        let mut expansions = String::new();
+        let mut single = false;
+        let mut double = false;
+        let mut escaped = false;
+        for character in line.chars() {
+            if escaped {
+                escaped = false;
+                code.push(' ');
+                expansions.push(' ');
+                continue;
+            }
+            if character == '\\' && !single {
+                escaped = true;
+                continue;
+            }
+            if character == '\'' && !double {
+                single = !single;
+                code.push(' ');
+                continue;
+            }
+            if character == '"' && !single {
+                double = !double;
+                code.push(' ');
+                continue;
+            }
+            if !single && !double && character == '#' {
+                break;
+            }
+            code.push(if single || double { ' ' } else { character });
+            expansions.push(if single { ' ' } else { character });
+        }
+        let commands: Vec<_> = code
+            .split([';', '|', '&', '(', ')'])
+            .map(|command| {
+                command
+                    .split_whitespace()
+                    .skip_while(|word| {
+                        word.contains('=')
+                            || matches!(*word, "command" | "builtin" | "exec" | "then" | "do")
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let expanded = |pair: &str| {
+            expansions.split("${").skip(1).any(|part| {
+                part.split_once('}')
+                    .is_some_and(|(expansion, _)| expansion.contains(pair))
+            })
+        };
+        [
+            (
+                commands
+                    .iter()
+                    .any(|words| words.first() == Some(&"mapfile")),
+                BashFeature::Mapfile,
+            ),
+            (
+                commands
+                    .iter()
+                    .any(|words| words.first() == Some(&"readarray")),
+                BashFeature::Readarray,
+            ),
+            (
+                commands.iter().any(|words| {
+                    words.first().is_some_and(|word| {
+                        matches!(*word, "declare" | "typeset" | "local" | "readonly")
+                    }) && words
+                        .iter()
+                        .skip(1)
+                        .any(|word| word.starts_with('-') && word.contains('A'))
+                }),
+                BashFeature::AssociativeArray,
+            ),
+            (expanded(",,"), BashFeature::Lowercase),
+            (expanded("^^"), BashFeature::Uppercase),
+            (code.contains("|&"), BashFeature::PipeStderr),
+            (code.contains("&>>"), BashFeature::AppendStderr),
+        ]
+        .into_iter()
+        .filter_map(|(present, feature)| present.then_some(feature))
+        .collect()
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short token sequence")]
+    fn the_single_scan_finds_the_features_of_the_buffered_scan() {
+        const TOKENS: [&str; 21] = [
+            "mapfile", "declare", "-A", "x=1", "then", " ", "\u{3000}", "|", "&", ">", "'", "\"",
+            "\\", "#", "$", "{", "${", ",", "^", "}", "é",
+        ];
+        let alphabet: Vec<u8> = (0..).zip(TOKENS).map(|(index, _)| index).collect();
+        for word in crate::domain::words(&alphabet, 4) {
+            let line: String = word
+                .iter()
+                .filter_map(|&index| TOKENS.get(usize::from(index)).copied())
+                .collect();
+            assert_eq!(
+                bash4_features(&line),
+                buffered_bash4_features(&line),
+                "{line:?}"
+            );
+        }
+        for line in [
+            "echo $\"{a,,}\"",
+            "echo \"it's ${a^^}\"",
+            "echo '${a,,}'",
+            "echo \\${a,,}",
+            "echo $\\{a,,}",
+            "echo ${#a,,}",
+            "echo ${a,b} ${a^b} {a,,}",
+            "echo ${a,,${b}",
+            "echo ${a}${b,,} $${c^^}",
+            "echo ${a,,^^}",
+            "a | b & c >> d &> e | & f",
+            "mapfile\\",
+            "map\\file a",
+            "mapfile'x' a",
+            "mapfileé a",
+            "\u{3000}mapfile\u{3000}a",
+            "declare\u{3000}-A x",
+            "( mapfile a )",
+            "if true; then readarray a; fi",
+            "builtin exec command x=1 mapfile",
+            "declare x -A; local -- -gA",
+            "printf '%s' \"mapfile |& &>>\"",
+        ] {
+            assert_eq!(
+                bash4_features(line),
+                buffered_bash4_features(line),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_declaration_with_an_associative_flag_declares_an_associative_array() {
+        for line in ["declare x=1", "declare A=1", "declare -a values", "echo -A"] {
+            assert_eq!(bash4_features(line), [], "{line}");
+        }
+        for line in [
+            "local -A values",
+            "typeset -gA values",
+            "readonly -A values",
+        ] {
+            assert_eq!(
+                bash4_features(line),
+                [BashFeature::AssociativeArray],
+                "{line}"
+            );
+        }
     }
 }

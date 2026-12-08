@@ -10,7 +10,10 @@ pub struct Checks {
 impl Checks {
     pub fn run<T>(&mut self, name: &str, check: impl FnOnce() -> Result<T>) {
         println!("Checking {name}");
-        if let Err(error) = check() {
+        let started = std::time::Instant::now();
+        let result = check();
+        println!("Checked {name} in {} ms", started.elapsed().as_millis());
+        if let Err(error) = result {
             let failure = format!("{name}: {error:#}");
             eprintln!("Failed {failure}");
             self.failures.push(failure);

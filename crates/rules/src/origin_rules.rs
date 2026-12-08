@@ -30,17 +30,8 @@ fn before<'a>(mut text: &'a [u8], mut suffix: &[u8]) -> Option<&'a [u8]> {
     Some(text)
 }
 
-fn valid(mut part: &[u8]) -> bool {
-    if matches!(part, [] | [b'.'] | [b'.', b'.']) {
-        return false;
-    }
-    while let [byte, rest @ ..] = part {
-        if !byte.is_ascii_alphanumeric() && !matches!(byte, b'-' | b'_' | b'.') {
-            return false;
-        }
-        part = rest;
-    }
-    true
+fn named(part: &[u8]) -> bool {
+    !matches!(part, [] | [b'.'] | [b'.', b'.'])
 }
 
 fn github_range(url: &[u8]) -> Option<core::ops::Range<usize>> {
@@ -50,20 +41,24 @@ fn github_range(url: &[u8]) -> Option<core::ops::Range<usize>> {
             let start = url.len() - path.len();
             let path = before(path, b"/").unwrap_or(path);
             let path = before(path, b".git").unwrap_or(path);
-            let mut name = path;
-            let mut owner_length = 0;
-            while let [byte, tail @ ..] = name {
-                if *byte == b'/' {
-                    break;
+            // One scan finds the first slash and checks every other byte, so the verifier reads the path once.
+            let mut remaining = path;
+            let mut index = 0;
+            let mut owner_length = None;
+            let mut letters = true;
+            while let [byte, tail @ ..] = remaining {
+                if *byte == b'/' && owner_length.is_none() {
+                    owner_length = Some(index);
+                } else {
+                    letters &= byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.');
                 }
-                name = tail;
-                owner_length += 1;
+                remaining = tail;
+                index += 1;
             }
-            let [b'/', name @ ..] = name else {
-                return None;
-            };
+            let owner_length = owner_length?;
             let owner = path.get(..owner_length)?;
-            return (valid(owner) && valid(name)).then_some(start..start + path.len());
+            let name = path.get(owner_length + 1..)?;
+            return (letters && named(owner) && named(name)).then_some(start..start + path.len());
         }
         prefixes = rest;
     }
@@ -146,26 +141,53 @@ mod proofs {
 
     #[cfg(kani)]
     fn bounded_origin_forms(start: usize, end: usize) {
-        let stored = usize::from(kani::any::<u8>());
-        let current = usize::from(kani::any::<u8>());
-        kani::assume(start <= stored && stored < end && current < ORIGINS.len());
-        let same = spec_identity(ORIGINS[stored], ORIGINS[current]);
-        kani::cover!((start != 0 || stored != current) && same);
-        kani::cover!(!same);
+        // Each pair runs on constant input, because a symbolic choice among the forms makes every scan symbolic.
+        let (mut matched, mut differed) = (false, false);
+        for stored in start..end {
+            for current in 0..ORIGINS.len() {
+                let same = spec_identity(ORIGINS[stored], ORIGINS[current]);
+                matched |= (start != 0 || stored != current) && same;
+                differed |= !same;
+            }
+        }
+        kani::cover!(matched);
+        kani::cover!(differed);
+    }
+
+    // Each proof pairs two stored forms with every current form, which keeps each model within the proof budget.
+    #[cfg(kani)]
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn bounded_https_and_ssh_github_origins_match_only_the_same_repository() {
+        bounded_origin_forms(0, 2);
     }
 
     #[cfg(kani)]
     #[kani::proof]
     #[kani::unwind(40)]
-    fn bounded_github_origin_forms_match_only_the_same_repository() {
-        bounded_origin_forms(0, ORIGINS.len() / 2);
+    fn bounded_scp_and_slash_github_origins_match_only_the_same_repository() {
+        bounded_origin_forms(2, 4);
     }
 
     #[cfg(kani)]
     #[kani::proof]
     #[kani::unwind(40)]
-    fn bounded_remaining_origin_forms_match_only_the_same_repository() {
-        bounded_origin_forms(ORIGINS.len() / 2, ORIGINS.len());
+    fn bounded_other_github_repositories_match_only_themselves() {
+        bounded_origin_forms(4, 6);
+    }
+
+    #[cfg(kani)]
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn bounded_other_hosts_match_only_themselves() {
+        bounded_origin_forms(6, 8);
+    }
+
+    #[cfg(kani)]
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn bounded_local_and_extended_origins_match_only_themselves() {
+        bounded_origin_forms(8, ORIGINS.len());
     }
 
     #[cfg(kani)]

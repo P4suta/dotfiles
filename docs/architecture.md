@@ -121,12 +121,14 @@ The optional catalog checks account for inherited code, as [the change-provenanc
 
 | Command | Runs |
 | --- | --- |
-| `just check` | The gates a change selects: the lint stages, prose, links, and generated files, the shared skills, the core boundary and the structural catalog, the Rust packages, and the profiles. |
-| `just push-check` | Optional native implementation checks, plus the proof campaign on Mac and fixed CPU measurement budgets on Linux. The hosts gate records actual results for explicit native verification. |
+| `just check` | The gates a change selects: the lint stages, prose, links, and generated files, the shared skills, the core boundary and the structural catalog, the Rust packages, and the profiles. It runs every test target and renders every profile. With `--base`, it runs only the gates that the commits since that reference affect. |
+| `just push-check` | Optional native implementation checks: every gate of `just check`, with only the unit and binary tests and without profile rendering. No proof campaign or benchmark runs. The hosts gate records actual results for explicit native verification. |
+| `just campaign` | The native checks with every test target and profile rendering, then the proof campaign on Mac or the fixed CPU measurement budgets on Linux. Only an explicit invocation runs it. |
+| `just benchmarks` | The fixed CPU measurement budgets, in the pinned Linux container with `--container`. |
 | `just check-staged` | The pre-commit check: the lint stages over the staged files, then the prose of documents and of the comments `OComment` reads. |
 | `just baselines` | The refusal of a lint baseline under `policy/lint-baselines/` that grew since a base, which the native check runs from its selected base. |
 | `just profiles` | Every profile's rendering, an isolated apply and verification, the committed manifests, the ignore and remove audit, and the script input audit. |
-| `just proofs` | The Kani obligations of `policy/obligations.toml`, Miri over the pure core's tests for the host and Windows, with Linux also interpreted on Mac, and a mutation campaign over the core. It also replays every fuzz corpus and verifies the Quint, Alloy, and Lean models. Linux also runs the fixed CPU budgets, while Mac reports their separate mandatory Linux Code gate. |
+| `just proofs` | The Kani obligations of `policy/obligations.toml`, Miri over the pure core's tests for the host and Windows, with Linux also interpreted on Mac, and a mutation campaign over the core. It also replays every fuzz corpus and verifies the Quint, Alloy, and Lean models. Linux also runs the fixed CPU budgets, and Mac runs them in its proof container. |
 | `just proofs-ci` | The explicit manual campaign runs Kani, Miri, fuzz corpus replay, fixed CPU budgets, Quint, Alloy, and Lean. It excludes mutation testing and grants no native publication credit. Ordinary hosted CI doesn't run it. |
 | `just prose` | The writing standard over documents and comments. |
 
@@ -149,7 +151,8 @@ The workflow gate refuses a pre-push configuration that adds a different validat
 The code stage hashes every checked file, and the real stage also hashes the runtime sources its installation builds.
 An unchanged stage reuses passing evidence, while changed inputs require another run.
 The [local proof campaign](adr/local-proof-campaigns-on-mac.md) runs on Mac with its declared native target semantics and Linux Miri interpretation.
-The [fixed CPU budgets](adr/fixed-cpu-budgets-beside-mac-proof-campaigns.md) run in the mandatory Linux code stage, so a Mac campaign result alone grants no push evidence.
+The [fixed CPU budgets](adr/fixed-cpu-budgets-beside-mac-proof-campaigns.md) run on Linux.
+[Explicit heavy verification](adr/run-heavy-verifiers-only-on-explicit-invocation.md) runs both only through `just campaign`, `just proofs`, or `just benchmarks`, so no push waits for them.
 Linux and Mac code stages finish before native provisioning begins.
 It refuses a rule module without a Kani obligation, a harness outside the listed modules, and a public rule function that no harness mentions and no exemption beside it covers.
 It also refuses a proved function that no production code calls, a pilot whose issue closed without a decision record, and a metric of `policy/baselines.toml` that moved.

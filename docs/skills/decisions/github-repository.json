@@ -1,7 +1,7 @@
 {
-  "revision": "49c4344c880bc49484961d1b66ba9ec3484a10ffabe39e1e75a35eff38374e72",
+  "revision": "6b9e0c1233fea51f9ba163f85bfae76ae1ce6b373cf0d81d48b1414fc560dc03",
   "outcome": "implemented",
-  "reason": "The repo-settings helper manifest admits base64 0.23 releases, and its lockfile selects base64 0.23.1. Repository governance code is unchanged, and this lockfile update does not claim current-source build or test verification.",
+  "reason": "The repo-settings helper lockfile moves serde_json to 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650, and every other locked package stays the same. Repository governance code and the skill text are unchanged, and the settings package checks in the push check cover the updated lockfile.",
   "evidence": [
     "home/dot_agents/skills/github-repository/SKILL.md",
     "home/dot_agents/skills/github-repository/assets/baseline.json",

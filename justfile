@@ -23,6 +23,13 @@ check *args: lint-tools
 push-check: lint-tools
     mise x -- cargo xtask push-check
 
+# The checks plus the proof campaign on Mac or the fixed benchmark budgets on Linux, which no push runs.
+campaign: lint-tools
+    mise x -- cargo xtask campaign
+
+benchmarks *args: trust
+    mise x -- cargo xtask benchmarks {{ args }}
+
 # The hosted gate for a pull request that skipped the local hooks, such as a Renovate update.
 dependency-gate: trust
     mise x rust -- cargo fetch --locked --manifest-path benchmarks/Cargo.toml

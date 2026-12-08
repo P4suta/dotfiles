@@ -533,6 +533,17 @@ fn the_check_command_reports_multiple_selected_gate_failures_in_one_run() -> Res
             "Checking skills.adapters",
         ]
     );
+    // Each stage reports its elapsed time, so a slow gate shows in the output.
+    for stage in stages {
+        let name = stage.trim_start_matches("Checking ");
+        assert!(
+            stdout.lines().any(|line| line
+                .strip_prefix(&format!("Checked {name} in "))
+                .and_then(|rest| rest.strip_suffix(" ms"))
+                .is_some_and(|millis| millis.parse::<u128>().is_ok())),
+            "{name} reports no elapsed time:\n{stdout}"
+        );
+    }
     let stderr = String::from_utf8(output.stderr)?;
     eprint!("{stderr}");
     let (_, summary) = stderr
@@ -550,5 +561,54 @@ fn the_check_command_reports_multiple_selected_gate_failures_in_one_run() -> Res
     if std::env::var_os(skill_ops::INCIDENT_EVIDENCE_ROOT).is_some() {
         let _ = scope.keep();
     }
+    Ok(())
+}
+
+/// The stages that one xtask action announces in an empty checkout, where each stage fails at once.
+fn announced_stages(action: &str) -> Result<Vec<String>> {
+    let scope = tempfile::tempdir()?;
+    let output = fixture_process::command(env!("CARGO_BIN_EXE_xtask"), scope.path())
+        .arg("--root")
+        .arg(scope.path())
+        .arg(action)
+        .env("DOTFILES_EXPECTED_FAILURE", "")
+        .output()?;
+    ensure!(
+        !output.status.success(),
+        "{action} passed in an empty checkout"
+    );
+    Ok(String::from_utf8(output.stdout)?
+        .lines()
+        .filter_map(|line| line.strip_prefix("Checking "))
+        .map(str::to_owned)
+        .collect())
+}
+
+#[test]
+fn a_push_check_leaves_integration_tests_and_profile_rendering_to_the_complete_check() -> Result<()>
+{
+    let push = announced_stages("push-check")?;
+    let complete = announced_stages("check")?;
+    for stage in ["rust.tests", "profiles.rendering"] {
+        assert!(
+            complete.iter().any(|announced| announced == stage),
+            "{complete:#?}"
+        );
+    }
+    // The push check runs the same stages in the same order, apart from its issue context, which the originating host checked.
+    let expected: Vec<&str> = complete
+        .iter()
+        .map(String::as_str)
+        .filter(|stage| !matches!(*stage, "issue.context" | "profiles.rendering"))
+        .map(|stage| {
+            if stage == "rust.tests" {
+                "rust.unit-tests"
+            } else {
+                stage
+            }
+        })
+        .collect();
+    assert_eq!(push.first().map(String::as_str), Some("check"));
+    assert_eq!(push.get(1..).unwrap_or_default(), expected);
     Ok(())
 }

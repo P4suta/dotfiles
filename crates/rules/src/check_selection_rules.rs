@@ -5,8 +5,9 @@
 //! Only a newer run with the same app, workflow, event, and check name supersedes a run.
 //! A run without that identity supersedes nothing, nothing supersedes it, and its result stays counted.
 
-use alloc::string::String;
-use alloc::vec::Vec;
+extern crate alloc;
+use self::alloc::string::String;
+use self::alloc::vec::Vec;
 
 /// The provider identity of a check suite: its app, and for a workflow its workflow and triggering event.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,10 +51,14 @@ pub fn superseded(run: &Run, runs: &[Run]) -> bool {
 /// The check run numbers among `runs` that a newer run of the same check replaces.
 #[must_use]
 pub fn superseded_ids(runs: &[Run]) -> Vec<u64> {
-    runs.iter()
-        .filter(|run| superseded(run, runs))
-        .map(|run| run.id)
-        .collect()
+    // A capacity fixed up front keeps the proof's model of the vector from growing.
+    let mut ids = Vec::with_capacity(runs.len());
+    for run in runs {
+        if superseded(run, runs) {
+            ids.push(run.id);
+        }
+    }
+    ids
 }
 
 #[cfg(test)]
@@ -160,12 +165,15 @@ mod proofs {
         let index: usize = kani::any();
         kani::assume(index < runs.len());
         let run = &runs[index];
-        if superseded(run, &runs) {
+        let marked = superseded(run, &runs);
+        if marked {
             assert!(run.identity.is_some());
             assert!(runs.iter().any(|other| other.identity == run.identity
                 && other.name == run.name
                 && (other.order, other.id) > (run.order, run.id)));
         }
+        kani::cover!(marked);
+        kani::cover!(!marked);
     }
 
     /// The newest run of each identity and check name is never superseded, so the current result always stays counted.
@@ -182,6 +190,13 @@ mod proofs {
                 || (other.order, other.id) <= (run.order, run.id)
         }));
         assert!(!superseded(run, &runs));
+        kani::cover!(
+            run.identity.is_some()
+                && runs.iter().any(|other| other.identity == run.identity
+                    && other.name == run.name
+                    && (other.order, other.id) < (run.order, run.id))
+        );
+        kani::cover!(run.identity.is_none());
     }
 
     /// `superseded_ids` names exactly the runs that `superseded` marks.
@@ -196,5 +211,7 @@ mod proofs {
             }
         }
         assert!(ids.len() <= runs.len());
+        kani::cover!(ids.is_empty());
+        kani::cover!(!ids.is_empty());
     }
 }

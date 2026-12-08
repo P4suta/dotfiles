@@ -79,14 +79,21 @@ const HOST_READS: [&str; 11] = [
 
 /// The term a token of a template expression stands for.
 ///
-/// Kani: proved for inputs up to 11 bytes.
+/// Kani: proved through `byte_term` for every byte string up to 11 bytes.
 #[must_use]
 pub fn term(token: &str) -> Term {
+    byte_term(token.as_bytes())
+}
+
+/// The term the bytes of a token stand for, which the verifier checks without UTF-8 validation.
+///
+/// Kani: proved for inputs up to 11 bytes.
+fn byte_term(token: &[u8]) -> Term {
     match token {
-        "." | "$" => Term::Context,
-        "includeTemplate" => Term::Render,
-        _ if HOST_READS.contains(&token) => Term::HostRead,
-        _ if token.starts_with(".chezmoi") || token.starts_with("$.chezmoi") => Term::Chezmoi,
+        b"." | b"$" => Term::Context,
+        b"includeTemplate" => Term::Render,
+        _ if HOST_READS.iter().any(|read| read.as_bytes() == token) => Term::HostRead,
+        _ if token.starts_with(b".chezmoi") || token.starts_with(b"$.chezmoi") => Term::Chezmoi,
         _ => Term::Data,
     }
 }
@@ -134,8 +141,8 @@ pub fn terms(expression: &str) -> Vec<Term> {
 mod proofs {
     use super::*;
 
-    pub fn spec_term(token: &str) -> Term {
-        let expected = match token.as_bytes() {
+    pub fn spec_byte_term(token: &[u8]) -> Term {
+        let expected = match token {
             b"." | b"$" => Term::Context,
             b"includeTemplate" => Term::Render,
             b"output" | b"stat" | b"lstat" | b"glob" | b"env" | b"lookPath" | b"findExecutable"
@@ -144,25 +151,50 @@ mod proofs {
             | [b'$', b'.', b'c', b'h', b'e', b'z', b'm', b'o', b'i', ..] => Term::Chezmoi,
             _ => Term::Data,
         };
-        let actual = term(token);
+        let actual = byte_term(token);
         assert_eq!(actual, expected);
         actual
     }
 
+    #[cfg(test)]
+    pub fn spec_term(token: &str) -> Term {
+        let actual = term(token);
+        assert_eq!(actual, spec_byte_term(token.as_bytes()));
+        actual
+    }
+
+    /// Every byte string, valid UTF-8 or not, meets the specification, and `term` reads only the bytes of its token.
     #[cfg(kani)]
     #[kani::proof]
-    #[kani::unwind(12)]
+    #[kani::unwind(13)]
     fn template_tokens_match_the_byte_specification_through_eleven_bytes() {
         let bytes: [u8; 11] = kani::any();
-        let length: usize = kani::any();
-        kani::assume(length <= bytes.len());
-        if let Ok(token) = core::str::from_utf8(&bytes[..length]) {
-            let term = spec_term(token);
+        // Each length takes its own concrete prefix, which keeps the verifier's model small.
+        for length in 0..=bytes.len() {
+            let term = spec_byte_term(&bytes[..length]);
             kani::cover!(term == Term::Data);
             kani::cover!(term == Term::Context);
             kani::cover!(term == Term::Chezmoi);
             kani::cover!(term == Term::HostRead);
         }
+    }
+
+    /// `term` reads only the bytes of its token, which the byte-level proof covers for every byte string.
+    ///
+    /// The tokens are constants, because UTF-8 validation of symbolic bytes exceeds the proof budget.
+    #[cfg(kani)]
+    #[kani::proof]
+    #[kani::unwind(17)]
+    fn a_token_reads_as_its_bytes() {
+        // Each token is its own call, because a loop over an array of strings hides their contents from the verifier.
+        let read = |token: &str| {
+            let found = term(token);
+            assert_eq!(found, byte_term(token.as_bytes()));
+            found
+        };
+        kani::cover!(read(".") == Term::Context);
+        kani::cover!(read("é") == Term::Data);
+        kani::cover!(read(".chezmoi.os") == Term::Chezmoi);
     }
 
     pub const TERMS: [Term; 5] = [

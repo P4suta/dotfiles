@@ -24,15 +24,13 @@ pub const fn limits(
     let Some(total_mib) = memory_mib.checked_add(swap_mib) else {
         return None;
     };
-    let Some(memory_swap) = total_mib.checked_mul(MIB) else {
-        return None;
-    };
-    if memory == 0 || memory_swap > MAX_BYTES || cpus == 0 || pids == 0 || seconds == 0 {
+    // A byte total is a whole number of MiB, so comparing MiB keeps the exact boundary that a byte comparison can never reach.
+    if memory == 0 || total_mib > MAX_BYTES / MIB || cpus == 0 || pids == 0 || seconds == 0 {
         return None;
     }
     Some(Limits {
         memory,
-        memory_swap,
+        memory_swap: total_mib * MIB,
         cpus,
         pids,
         seconds,
@@ -97,6 +95,16 @@ mod tests {
         let admitted = limits(2, 1, 2, 256, 10).unwrap();
         assert_eq!(admitted.memory, 2 * MIB);
         assert_eq!(admitted.memory_swap, 3 * MIB);
+    }
+
+    #[test]
+    fn limits_count_whole_mebibytes_up_to_the_largest_signed_byte_total() {
+        let one = limits(1, 0, 1, 1, 1).unwrap();
+        assert_eq!((one.memory, one.memory_swap), (1_048_576, 1_048_576));
+        let largest_mib = 8_796_093_022_207;
+        let largest = limits(1, largest_mib - 1, 1, 1, 1).unwrap();
+        assert_eq!(largest.memory_swap, 9_223_372_036_853_727_232);
+        assert_eq!(limits(1, largest_mib, 1, 1, 1), None);
     }
 
     #[test]

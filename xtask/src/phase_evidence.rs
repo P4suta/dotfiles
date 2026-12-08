@@ -156,6 +156,13 @@ pub(crate) struct KaniInput {
     version: String,
 }
 
+impl KaniInput {
+    /// Whether the subject and every file that it includes still hold the bytes that this identity names.
+    pub(crate) fn sources_unchanged(&self, root: &Path) -> Result<bool> {
+        Ok(subject_digest(root, &self.source)? == self.source_hash)
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Anchor {
@@ -615,7 +622,7 @@ pub(crate) fn kani_input(
     ))?;
     Ok(KaniInput {
         source: source.into(),
-        source_hash: digest(&fs::read(root.join(source))?),
+        source_hash: subject_digest(root, source)?,
         probes_hash: digest(probes.as_bytes()),
         engine_hash: engine_hash.into(),
         verifier_hash: verifier_hash.into(),
@@ -623,6 +630,61 @@ pub(crate) fn kani_input(
         target: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
         version: crate::skill_proofs::KANI_VERSION.into(),
     })
+}
+
+/// Kani compiles every file that a subject includes, so the subject's identity covers each of them.
+/// A subject without includes keeps the digest of its own bytes.
+fn subject_digest(root: &Path, source: &str) -> Result<String> {
+    let path = root.join(source);
+    let bytes = fs::read(&path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let tokens: proc_macro2::TokenStream = text
+        .parse()
+        .map_err(|error| anyhow::anyhow!("{source} is not Rust tokens: {error}"))?;
+    let mut included = Vec::new();
+    included_files(tokens, &mut included);
+    if included.is_empty() {
+        return Ok(digest(&bytes));
+    }
+    let directory = path.parent().context("Kani subject has no directory")?;
+    let mut inputs = vec![(source.to_owned(), digest(&bytes))];
+    for file in included {
+        let contents = fs::read(directory.join(&file))
+            .with_context(|| format!("{source} includes the unreadable {file}"))?;
+        inputs.push((file, digest(&contents)));
+    }
+    Ok(digest(&serde_json::to_vec(&inputs)?))
+}
+
+/// The literal paths of the `include!`, `include_bytes!`, and `include_str!` calls in `tokens`, macro arguments included.
+/// Comments and string literals are no tokens of a call, so an example inside them names no file.
+fn included_files(tokens: proc_macro2::TokenStream, files: &mut Vec<String>) {
+    use proc_macro2::TokenTree;
+    let mut include = false;
+    let mut call = false;
+    for tree in tokens {
+        match tree {
+            TokenTree::Ident(ident) => {
+                include = matches!(
+                    ident.to_string().as_str(),
+                    "include" | "include_bytes" | "include_str"
+                );
+                call = false;
+            }
+            TokenTree::Punct(punct) => {
+                call = include && punct.as_char() == '!';
+                include = false;
+            }
+            TokenTree::Group(group) => {
+                if call && let Ok(file) = syn::parse2::<syn::LitStr>(group.stream()) {
+                    files.push(file.value());
+                }
+                included_files(group.stream(), files);
+                (include, call) = (false, false);
+            }
+            TokenTree::Literal(_) => (include, call) = (false, false),
+        }
+    }
 }
 
 pub(crate) fn verifier_digest(directory: &Path) -> Result<String> {
@@ -1249,6 +1311,82 @@ mod tests {
                 input
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn kani_subject_identity_binds_every_file_that_the_source_includes() -> Result<()> {
+        const SUBJECT: &str = "rules/subject.rs";
+        let scope = tempfile::tempdir()?;
+        fs::create_dir_all(scope.path().join("rules/cells"))?;
+        let plain = b"const CELLS: [u8; 1] = [0];\n";
+        fs::write(scope.path().join(SUBJECT), plain)?;
+        let flags = BTreeSet::from(["stubbing"]);
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        assert_eq!(input.source_hash, digest(plain));
+        fs::write(
+            scope.path().join(SUBJECT),
+            b"const CELLS: [u8; 1] =\n    include!( \"cells/table.in\");\n",
+        )?;
+        let table = scope.path().join("rules/cells/table.in");
+        fs::write(&table, b"[0]")?;
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        fs::write(&table, b"[1]")?;
+        assert_ne!(
+            kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?,
+            input
+        );
+        fs::remove_file(&table)?;
+        assert!(kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_kani_identity_notices_an_included_file_that_changed_after_it_was_taken() -> Result<()> {
+        const SUBJECT: &str = "rules/subject.rs";
+        let scope = tempfile::tempdir()?;
+        fs::create_dir_all(scope.path().join("rules/cells"))?;
+        fs::write(
+            scope.path().join(SUBJECT),
+            br#"const CELLS: [u8; 1] = include!("cells/table.in");"#,
+        )?;
+        let table = scope.path().join("rules/cells/table.in");
+        fs::write(&table, b"[0]")?;
+        let flags = BTreeSet::from(["stubbing"]);
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        assert!(input.sources_unchanged(scope.path())?);
+        fs::write(&table, b"[1]")?;
+        assert!(!input.sources_unchanged(scope.path())?);
+        Ok(())
+    }
+
+    #[test]
+    fn kani_subject_identity_skips_include_examples_and_binds_includes_in_macro_arguments()
+    -> Result<()> {
+        const SUBJECT: &str = "rules/subject.rs";
+        let scope = tempfile::tempdir()?;
+        fs::create_dir_all(scope.path().join("rules/cells"))?;
+        let examples = br#"// include!("missing.in")
+/* include_bytes!("missing.in") */
+/// include_str!("missing.in")
+const EXAMPLE: &str = "include!(\"missing.in\")";
+"#;
+        fs::write(scope.path().join(SUBJECT), examples)?;
+        let flags = BTreeSet::from(["stubbing"]);
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        assert_eq!(input.source_hash, digest(examples));
+        fs::write(
+            scope.path().join(SUBJECT),
+            br#"fn cells() { assert_eq!(include_str!("cells/table.in").len(), 3); }"#,
+        )?;
+        let table = scope.path().join("rules/cells/table.in");
+        fs::write(&table, b"[0]")?;
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        fs::write(&table, b"[1]")?;
+        assert_ne!(
+            kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?,
+            input
+        );
         Ok(())
     }
 

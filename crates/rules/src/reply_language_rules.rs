@@ -165,9 +165,8 @@ fn line_prose(line: &str, mut inline: usize) -> (Prose, usize) {
     let mut start = 0;
     for (end, character) in line.char_indices() {
         if character == '`' {
-            if ticks == 0 && inline == 0 {
-                cell = cell.token(line.get(start..end).unwrap_or_default());
-            }
+            // Inside a run of backticks or a code span the pending text is empty, so only prose before a span adds a token.
+            cell = cell.token(line.get(start..end).unwrap_or_default());
             ticks += 1;
             start = end + character.len_utf8();
             continue;
@@ -373,6 +372,90 @@ mod proofs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_spans_hide_their_text_and_keep_the_prose_around_them() {
+        for (line, inline, tokens, words, next) in [
+            ("foo`code`", 0, 1, 1, 0),
+            ("two words", 0, 2, 2, 0),
+            ("``a``", 0, 0, 0, 0),
+            ("`ab`", 0, 0, 0, 0),
+            ("`ab` and more", 0, 2, 2, 0),
+            ("still code` after", 1, 1, 1, 0),
+            ("opens `code", 0, 1, 1, 1),
+        ] {
+            let (prose, after) = line_prose(line, inline);
+            assert_eq!(
+                (prose.tokens, prose.words, after),
+                (tokens, words, next),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_matching_marker_at_least_as_long_closes_a_fence() {
+        for (reply, counted) in [
+            ("~~~\n```\nEvery English word here counts\n~~~", false),
+            ("````\n```\nEvery English word here counts\n````", false),
+            ("```\n```` x\nEvery English word here counts\n```", false),
+            ("````\n`````\nEvery English word here counts", true),
+            ("~~~\n~~~\nEvery English word here counts", true),
+        ] {
+            assert_eq!(count(reply).english_lines == 1, counted, "{reply}");
+        }
+    }
+
+    #[test]
+    fn identifier_like_tokens_contribute_no_prose() {
+        for (token, prose) in [
+            ("see:https://example.com", "see:"),
+            ("(git+ssh://host/repository", "("),
+            ("[label](https://example.com)", "[label"),
+            ("std::fmt", ""),
+            ("#tag", ""),
+            ("@person", ""),
+            ("example.com", ""),
+            ("path/to", ""),
+            ("snake_case", ""),
+            ("end.", "end."),
+            ("word", "word"),
+        ] {
+            assert_eq!(prose_token(token), prose, "{token}");
+        }
+    }
+
+    #[test]
+    fn latin_words_count_each_run_of_letters() {
+        for (token, words) in [
+            ("", 0),
+            ("123", 0),
+            ("word", 1),
+            ("re-run", 2),
+            ("a1b2c", 3),
+        ] {
+            assert_eq!(latin_words(token), words, "{token}");
+        }
+    }
+
+    #[test]
+    fn identifiers_are_non_japanese_text_with_one_token_or_no_words() {
+        for (japanese, tokens, words, expected) in [
+            (false, 0, 0, true),
+            (false, 1, 3, true),
+            (false, 5, 0, true),
+            (false, 2, 2, false),
+            (true, 1, 0, false),
+            (true, 1, 1, false),
+        ] {
+            let prose = Prose {
+                japanese,
+                words,
+                tokens,
+            };
+            assert_eq!(prose.identifiers(), expected, "{prose:?}");
+        }
+    }
 
     #[test]
     fn english_markdown_prose_is_refused() {

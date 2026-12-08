@@ -33,7 +33,7 @@ pub enum Verification {
     Benchmarks,
 }
 
-/// The extra verification bound to one native code-stage receipt.
+/// The extra verification that `just campaign` runs on one family, which no push runs.
 #[must_use]
 pub const fn verification(family: Family) -> Verification {
     match family {

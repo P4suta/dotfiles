@@ -7,55 +7,71 @@ pub const MULTIPLE_SENTENCES: &str =
     "Write one sentence per line; start each sentence on its own line.";
 pub const WRAPPED_SENTENCE: &str = "Write one sentence per line; keep the whole sentence on one line and split it into shorter sentences when the channel limits line length.";
 
-const ABBREVIATIONS: [&str; 16] = [
-    "e.g", "i.e", "etc", "vs", "cf", "approx", "no", "fig", "mr", "mrs", "ms", "dr", "st", "inc",
-    "ltd", "u.s",
-];
-
-const COAUTHOR_KEY: &[u8] = b"Co-authored-by:";
+/// The key in lowercase and packed little-endian, so the byte at a symbolic position is a shift rather than a read at a symbolic index.
+const COAUTHOR_KEY: u128 = u128::from_le_bytes(*b"co-authored-by:\0");
+const COAUTHOR_KEY_LENGTH: u32 = 15;
+/// The part of a trailer that a byte belongs to, counted by the parts that the bytes before it completed.
+const KEY_PART: u8 = 0;
+const NAME_PART: u8 = 1;
+const LOCAL_PART: u8 = 2;
+const DOMAIN_PART: u8 = 3;
+const TRAILING_PART: u8 = 4;
 
 /// Recognizes a name-and-email metadata record without asserting its identity.
+/// Each byte updates the state without a branch, so Kani's symbolic execution grows linearly with the line.
 #[must_use]
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "a short-circuit operator branches, and Kani carries each branch through every later byte"
+)]
 pub fn coauthor_trailer(line: &[u8]) -> bool {
-    if line.iter().any(u8::is_ascii_control) {
-        return false;
+    // How many of the key, the name, the local part, and the domain the bytes have completed.
+    let mut parts = 0_u8;
+    let mut valid = true;
+    let mut matched = 0;
+    let mut indent = true;
+    let (mut visible, mut spaced, mut filled) = (false, false, false);
+    let mut rest = line;
+    while let [byte, tail @ ..] = rest {
+        rest = tail;
+        let byte = *byte;
+        let space = byte == b' ';
+        let open = byte == b'<';
+        let close = byte == b'>';
+        let at = byte == b'@';
+        let control = byte.is_ascii_control();
+        let address = byte.is_ascii_graphic() & !open & !close & !at;
+        let (key, name, local, domain, trailing) = (
+            parts == KEY_PART,
+            parts == NAME_PART,
+            parts == LOCAL_PART,
+            parts == DOMAIN_PART,
+            parts == TRAILING_PART,
+        );
+        let skip = indent & space;
+        let expected = (COAUTHOR_KEY >> (u8::BITS * matched)) & u128::from(u8::MAX);
+        let hit = key & (expected == u128::from(byte.to_ascii_lowercase()));
+        matched += u32::from(hit);
+        let opens = name & open & visible & spaced;
+        let separates = local & at & filled;
+        let closes = domain & close & filled;
+        valid &= !(key & !skip & !hit);
+        valid &= !(name & close);
+        valid &= !(name & control);
+        valid &= !(name & open & !opens);
+        valid &= !(local & !address & !separates);
+        valid &= !(domain & !address & !closes);
+        valid &= !(trailing & !space);
+        visible |= name & !space & !open & !close & !control;
+        spaced = name & space;
+        filled = (filled & !separates) | (!key & !name & address);
+        indent = skip;
+        parts += u8::from(hit & (matched == COAUTHOR_KEY_LENGTH))
+            + u8::from(opens)
+            + u8::from(separates)
+            + u8::from(closes);
     }
-    let line = line.trim_ascii();
-    let Some(key) = line.get(..COAUTHOR_KEY.len()) else {
-        return false;
-    };
-    if !key.eq_ignore_ascii_case(COAUTHOR_KEY) {
-        return false;
-    }
-    let Some(fields) = line.get(COAUTHOR_KEY.len()..) else {
-        return false;
-    };
-    let fields = fields.trim_ascii();
-    let Some(fields) = fields.strip_suffix(b">") else {
-        return false;
-    };
-    let Some(open) = fields.iter().rposition(|&byte| byte == b'<') else {
-        return false;
-    };
-    let Some((name, address)) = fields.split_at_checked(open) else {
-        return false;
-    };
-    let Some(email) = address.strip_prefix(b"<") else {
-        return false;
-    };
-    if !name.ends_with(b" ")
-        || name.trim_ascii().is_empty()
-        || name.iter().any(|&byte| matches!(byte, b'<' | b'>'))
-        || email
-            .iter()
-            .any(|byte| !byte.is_ascii_graphic() || matches!(byte, b'<' | b'>'))
-    {
-        return false;
-    }
-    let mut parts = email.split(|&byte| byte == b'@');
-    parts.next().is_some_and(|part| !part.is_empty())
-        && parts.next().is_some_and(|part| !part.is_empty())
-        && parts.next().is_none()
+    valid & (parts == TRAILING_PART)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,35 +83,56 @@ pub enum Line {
     Boundary,
 }
 
+fn after_run(bytes: &[u8], skipped: fn(&u8) -> bool) -> &[u8] {
+    bytes
+        .iter()
+        .position(|byte| !skipped(byte))
+        .and_then(|start| bytes.get(start..))
+        .unwrap_or_default()
+}
+
+/// `str::trim`, which a line between visible ASCII bytes passes unchanged without a Unicode scan.
+fn trim(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    if bytes.first().is_some_and(u8::is_ascii_graphic)
+        && bytes.last().is_some_and(u8::is_ascii_graphic)
+    {
+        line
+    } else {
+        line.trim()
+    }
+}
+
 /// Code, tables, HTML, and front matter reach this classifier blanked by the Markdown adapter.
 #[must_use]
 pub fn classify(line: &str) -> Line {
-    let text = line.trim();
+    let text = trim(line);
+    let bytes = text.as_bytes();
     if text.is_empty()
-        || text.starts_with(['>', '|'])
+        || matches!(bytes.first(), Some(b'>' | b'|'))
         || (text.starts_with("{{") && text.ends_with("}}"))
-        || (text.starts_with('#')
-            && (text.trim_start_matches('#').is_empty()
-                || text.trim_start_matches('#').starts_with([' ', '\t'])))
-        || text
-            .chars()
-            .all(|character| matches!(character, '-' | '=' | '*' | '_' | ' '))
+        || (bytes.first() == Some(&b'#')
+            && matches!(
+                after_run(bytes, |&byte| byte == b'#'),
+                [] | [b' ' | b'\t', ..]
+            ))
+        || bytes
+            .iter()
+            .all(|byte| matches!(byte, b'-' | b'=' | b'*' | b'_' | b' '))
         || (((text.starts_with("**") && text.ends_with("**"))
             || (text.starts_with("__") && text.ends_with("__")))
             && !ends_sentence(text))
     {
         Line::Boundary
-    } else if text
-        .strip_prefix(['-', '+', '*'])
-        .is_some_and(|rest| rest.starts_with(' '))
-        || (text.starts_with(|character: char| character.is_ascii_digit())
-            && text
-                .trim_start_matches(|character: char| character.is_ascii_digit())
-                .strip_prefix(['.', ')'])
-                .is_some_and(|rest| rest.starts_with(' ')))
+    } else if matches!(bytes, [b'-' | b'+' | b'*', b' ', ..])
+        || (bytes.first().is_some_and(u8::is_ascii_digit)
+            && matches!(
+                after_run(bytes, u8::is_ascii_digit),
+                [b'.' | b')', b' ', ..]
+            ))
     {
         Line::List
-    } else if text.ends_with([':', '：']) {
+    } else if bytes.ends_with(b":") || bytes.ends_with("：".as_bytes()) {
         Line::LeadIn
     } else {
         Line::Prose
@@ -111,9 +148,41 @@ fn closing(character: char) -> bool {
 
 #[must_use]
 pub fn ends_sentence(line: &str) -> bool {
-    line.trim_end()
-        .trim_end_matches(closing)
-        .ends_with(['.', '!', '?', '。', '！', '？'])
+    matches!(
+        line.chars()
+            .rev()
+            .skip_while(|character| character.is_whitespace())
+            .find(|&character| !closing(character)),
+        Some('.' | '!' | '?' | '。' | '！' | '？')
+    )
+}
+
+fn abbreviation(word: &[u8]) -> bool {
+    let mut lowered = [0; "approx".len()];
+    for (slot, byte) in lowered.iter_mut().zip(word) {
+        *slot = byte.to_ascii_lowercase();
+    }
+    matches!(
+        lowered.get(..word.len()),
+        Some(
+            b"e.g"
+                | b"i.e"
+                | b"etc"
+                | b"vs"
+                | b"cf"
+                | b"approx"
+                | b"no"
+                | b"fig"
+                | b"mr"
+                | b"mrs"
+                | b"ms"
+                | b"dr"
+                | b"st"
+                | b"inc"
+                | b"ltd"
+                | b"u.s"
+        )
+    )
 }
 
 fn boundary(before: &str, character: char, after: &str) -> bool {
@@ -122,44 +191,58 @@ fn boundary(before: &str, character: char, after: &str) -> bool {
     }
     if !matches!(character, '.' | '!' | '?')
         || !before
-            .trim_end()
             .chars()
-            .next_back()
+            .rev()
+            .find(|character| !character.is_whitespace())
             .is_some_and(|character| {
                 character.is_ascii_alphanumeric()
                     || !character.is_ascii()
                     || closing(character)
                     || matches!(character, '.' | '!' | '?')
             })
-        || !after.trim_start_matches(closing).starts_with(' ')
+        || after.chars().find(|&character| !closing(character)) != Some(' ')
     {
         return false;
     }
     if character != '.' {
         return true;
     }
+    let before = before.as_bytes();
     let word = before
-        .rsplit(|character: char| !character.is_ascii_alphanumeric() && character != '.')
-        .next()
-        .unwrap_or_default();
-    !(ABBREVIATIONS
         .iter()
-        .any(|abbreviation| word.eq_ignore_ascii_case(abbreviation))
+        .rposition(|&byte| !byte.is_ascii_alphanumeric() && byte != b'.')
+        .map_or(Some(before), |separator| before.get(separator + 1..))
+        .unwrap_or_default();
+    !(abbreviation(word)
         || (!word.is_empty()
             && word
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'.'))
-        || (word.len() == 1 && word.bytes().all(|byte| byte.is_ascii_uppercase())))
+                .iter()
+                .all(|&byte| byte.is_ascii_digit() || byte == b'.'))
+        || (word.len() == 1 && word.iter().all(u8::is_ascii_uppercase)))
 }
 
 /// One-based character columns where another sentence starts in a visible prose line.
 #[must_use]
 pub fn sentence_starts(line: &str) -> Vec<usize> {
     let mut starts = Vec::new();
-    for (offset, character) in line.char_indices() {
-        let before = line.get(..offset).unwrap_or_default();
-        let after = line
-            .get(offset + character.len_utf8()..)
+    for offset in 0..line.len() {
+        // Only `.`, `!`, `?`, and the UTF-8 of `。`, `！`, and `？` start a terminator, so the scan decodes no other character.
+        if !matches!(
+            line.as_bytes().get(offset..),
+            Some(
+                [b'.' | b'!' | b'?', ..]
+                    | [b'\xE3', b'\x80', b'\x82', ..]
+                    | [b'\xEF', b'\xBC', b'\x81' | b'\x9F', ..]
+            )
+        ) {
+            continue;
+        }
+        let (before, rest) = line.split_at_checked(offset).unwrap_or_default();
+        let character = rest.chars().next().unwrap_or_default();
+        // Kani unrolls a scan of the empty slice past the line's end, but not one of the empty literal.
+        let after = rest
+            .get(character.len_utf8()..)
+            .filter(|after| !after.is_empty())
             .unwrap_or_default();
         if boundary(before, character, after)
             && let Some((start, _)) = after.char_indices().find(|&(_, character)| {
@@ -313,45 +396,80 @@ pub fn keep_hook_group(before: usize, after: usize) -> bool {
 mod proofs {
     use super::*;
 
-    pub fn spec_coauthor_trailer(line: &[u8]) {
-        if coauthor_trailer(line) {
-            assert!(!line.iter().any(u8::is_ascii_control));
-            let line = line.trim_ascii();
-            assert!(
-                line.get(..COAUTHOR_KEY.len())
-                    .is_some_and(|key| key.eq_ignore_ascii_case(COAUTHOR_KEY))
-            );
-            assert_eq!(line.last(), Some(&b'>'));
-            let fields = line
-                .get(COAUTHOR_KEY.len()..)
-                .and_then(|fields| fields.strip_suffix(b">"))
-                .unwrap_or_default();
-            let open = fields.iter().position(|&byte| byte == b'<');
-            assert!(open.is_some());
-            if let Some(open) = open {
-                let name = fields.get(..open).unwrap_or_default();
-                assert_ne!(name.trim_ascii(), []);
-                assert_eq!(name.last(), Some(&b' '));
-                assert!(!name.contains(&b'>'));
-                let email = fields
-                    .get(open..)
-                    .and_then(|address| address.strip_prefix(b"<"))
-                    .unwrap_or_default();
-                assert!(
-                    email
-                        .iter()
-                        .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'<' | b'>'))
-                );
-                let at = email.iter().position(|&byte| byte == b'@');
-                assert!(at.is_some());
-                if let Some(at) = at {
-                    assert!(at > 0);
-                    let domain = email.get(at.saturating_add(1)..).unwrap_or_default();
-                    assert_ne!(domain, []);
-                    assert!(!domain.contains(&b'@'));
+    const KEY: &[u8] = b"Co-authored-by:";
+
+    /// Returns the verdict and asserts the structure of every record that `coauthor_trailer` accepts.
+    /// Each byte's field follows from the bytes before it and from where the trimmed line ends, so the checks read the line twice in order.
+    /// Positions count in 16 bits, which holds every line the harnesses and tests check.
+    /// The narrow positions and the branch-free updates keep Kani's symbolic execution and solver within the budget.
+    #[expect(
+        clippy::needless_bitwise_bool,
+        reason = "a short-circuit operator branches, and Kani carries each branch through every later byte"
+    )]
+    pub fn spec_coauthor_trailer(line: &[u8]) -> bool {
+        let accepted = coauthor_trailer(line);
+        if accepted {
+            let (mut control, mut end, mut last) = (false, 0_u16, None);
+            let (mut index, mut rest) = (0_u16, line);
+            while let [byte, tail @ ..] = rest {
+                let blank = byte.is_ascii_whitespace();
+                control |= byte.is_ascii_control();
+                end = if blank { end } else { index + 1 };
+                last = if blank { last } else { Some(*byte) };
+                index += 1;
+                rest = tail;
+            }
+            assert!(!control);
+            let key_length = u16::try_from(KEY.len()).unwrap_or(u16::MAX);
+            let mut trimmed = 0_u16;
+            let (mut keyed, mut open, mut at) = (true, false, false);
+            let (mut visible, mut closing, mut name_last) = (false, false, None);
+            let (mut graphic, mut local, mut domain, mut separated) = (true, false, false, false);
+            let (mut index, mut rest) = (0_u16, line);
+            while let [byte, tail @ ..] = rest {
+                let byte = *byte;
+                let blank = byte.is_ascii_whitespace();
+                let inside = ((trimmed > 0) | !blank) & (index < end);
+                let key = inside & (trimmed < key_length);
+                let field = inside & !key & (index + 1 < end);
+                keyed &= !key
+                    | KEY
+                        .get(usize::from(trimmed))
+                        .is_some_and(|expected| expected.eq_ignore_ascii_case(&byte));
+                let opening = field & !open & (byte == b'<');
+                let named = field & !open & !opening;
+                let email = field & open;
+                let separating = email & !at & (byte == b'@');
+                visible |= named & !blank;
+                closing |= named & (byte == b'>');
+                name_last = if named { Some(byte) } else { name_last };
+                graphic &= !email | (byte.is_ascii_graphic() & (byte != b'<') & (byte != b'>'));
+                local |= email & !at & !separating;
+                separated |= email & at & (byte == b'@');
+                domain |= email & at;
+                open |= opening;
+                at |= separating;
+                trimmed += u16::from(inside);
+                index += 1;
+                rest = tail;
+            }
+            assert!((trimmed >= key_length) & keyed);
+            assert_eq!(last, Some(b'>'));
+            assert!(open);
+            if open {
+                assert!(visible);
+                assert_eq!(name_last, Some(b' '));
+                assert!(!closing);
+                assert!(graphic);
+                assert!(at);
+                if at {
+                    assert!(local);
+                    assert!(domain);
+                    assert!(!separated);
                 }
             }
         }
+        accepted
     }
 
     #[cfg(kani)]
@@ -361,10 +479,9 @@ mod proofs {
         let bytes: [u8; 64] = kani::any();
         let length: usize = kani::any();
         kani::assume(length <= bytes.len());
-        let line = &bytes[..length];
-        spec_coauthor_trailer(line);
-        kani::cover!(coauthor_trailer(line));
-        kani::cover!(!coauthor_trailer(line));
+        let accepted = spec_coauthor_trailer(&bytes[..length]);
+        kani::cover!(accepted);
+        kani::cover!(!accepted);
     }
 
     #[cfg(kani)]
@@ -375,12 +492,11 @@ mod proofs {
         let local: [u8; 4] = kani::any();
         let domain: [u8; 4] = kani::any();
         kani::assume(
-            name.iter()
-                .chain(local.iter())
-                .chain(domain.iter())
-                .all(u8::is_ascii_alphanumeric),
+            name.iter().all(u8::is_ascii_alphanumeric)
+                && local.iter().all(u8::is_ascii_alphanumeric)
+                && domain.iter().all(u8::is_ascii_alphanumeric),
         );
-        let mut record = alloc::vec::Vec::from(COAUTHOR_KEY);
+        let mut record = alloc::vec::Vec::from(KEY);
         record.push(b' ');
         record.extend_from_slice(&name);
         record.extend_from_slice(b" <");
@@ -388,8 +504,9 @@ mod proofs {
         record.push(b'@');
         record.extend_from_slice(&domain);
         record.push(b'>');
-        assert!(coauthor_trailer(&record));
-        spec_coauthor_trailer(&record);
+        assert!(spec_coauthor_trailer(&record));
+        kani::cover!(name.iter().all(u8::is_ascii_digit));
+        kani::cover!(name.iter().all(u8::is_ascii_uppercase));
     }
 
     pub const LINE_KINDS: [Line; 4] = [Line::Prose, Line::List, Line::LeadIn, Line::Boundary];
@@ -419,8 +536,7 @@ mod proofs {
         assert_eq!(classify(""), Line::Boundary);
     }
 
-    pub fn spec_layout(visible: &str, expected: Option<LayoutViolation>) {
-        let findings = sentence_lines(visible);
+    pub fn spec_layout(findings: &[LayoutFinding], expected: Option<LayoutViolation>) {
         assert_eq!(findings.first().map(|finding| finding.violation), expected);
         if let Some(finding) = findings.first() {
             assert_eq!(finding.line, 1);
@@ -453,10 +569,11 @@ mod proofs {
     #[kani::unwind(8)]
     fn sentence_endings_keep_quoted_and_emphasized_punctuation() {
         let complete: bool = kani::any();
-        let line = if complete { "a。**" } else { "a" };
-        assert_eq!(ends_sentence(line), complete);
-        kani::cover!(ends_sentence(line));
-        kani::cover!(!ends_sentence(line));
+        let (terminated, open) = (ends_sentence("a。**"), ends_sentence("a"));
+        let ends = if complete { terminated } else { open };
+        assert_eq!(ends, complete);
+        kani::cover!(ends);
+        kani::cover!(!ends);
     }
 
     #[cfg(kani)]
@@ -464,8 +581,9 @@ mod proofs {
     #[kani::unwind(24)]
     fn english_sentence_boundaries_do_not_require_a_capital() {
         let complete: bool = kani::any();
-        let line = if complete { "go. go" } else { "go" };
-        let starts = sentence_starts(line);
+        // Each line runs as a constant, so the choice doesn't make the scan symbolic.
+        let (two, one) = (sentence_starts("go. go"), sentence_starts("go"));
+        let starts = if complete { two } else { one };
         assert_eq!(starts.is_empty(), !complete);
         kani::cover!(starts.is_empty());
         kani::cover!(!starts.is_empty());
@@ -476,8 +594,8 @@ mod proofs {
     #[kani::unwind(16)]
     fn japanese_sentence_boundaries_do_not_require_a_space() {
         let complete: bool = kani::any();
-        let line = if complete { "あ。い。" } else { "あ。" };
-        let starts = sentence_starts(line);
+        let (two, one) = (sentence_starts("あ。い。"), sentence_starts("あ。"));
+        let starts = if complete { two } else { one };
         assert_eq!(starts.is_empty(), !complete);
         kani::cover!(starts.is_empty());
         kani::cover!(!starts.is_empty());
@@ -488,10 +606,14 @@ mod proofs {
     #[kani::unwind(24)]
     fn wrapped_prose_reports_its_first_line() {
         let wrapped: bool = kani::any();
-        let text = if wrapped { "go\non." } else { "go.\non." };
-        spec_layout(text, wrapped.then_some(LayoutViolation::WrappedSentence));
-        kani::cover!(sentence_lines(text).is_empty());
-        kani::cover!(!sentence_lines(text).is_empty());
+        let (wrapping, terminated) = (sentence_lines("go\non."), sentence_lines("go.\non."));
+        let findings = if wrapped { wrapping } else { terminated };
+        spec_layout(
+            &findings,
+            wrapped.then_some(LayoutViolation::WrappedSentence),
+        );
+        kani::cover!(findings.is_empty());
+        kani::cover!(!findings.is_empty());
     }
 
     #[cfg(kani)]
@@ -499,10 +621,14 @@ mod proofs {
     #[kani::unwind(24)]
     fn multiple_sentences_reach_the_layout_decision() {
         let multiple: bool = kani::any();
-        let text = if multiple { "go. go" } else { "go." };
-        spec_layout(text, multiple.then_some(LayoutViolation::MultipleSentences));
-        kani::cover!(sentence_lines(text).is_empty());
-        kani::cover!(!sentence_lines(text).is_empty());
+        let (two, one) = (sentence_lines("go. go"), sentence_lines("go."));
+        let findings = if multiple { two } else { one };
+        spec_layout(
+            &findings,
+            multiple.then_some(LayoutViolation::MultipleSentences),
+        );
+        kani::cover!(findings.is_empty());
+        kani::cover!(!findings.is_empty());
     }
 
     pub const ORIGINS: [Option<Owner>; 4] = [
@@ -620,6 +746,63 @@ mod proofs {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_line_is_structural_only_when_its_whole_shape_matches() {
+        use super::{Line, classify};
+        for line in [
+            "{{ partial",
+            "partial }}",
+            "#hashtag text",
+            "**Note** this applies.",
+            "__init__ is special",
+            "Text ends **bold**",
+        ] {
+            assert_eq!(classify(line), Line::Prose, "{line}");
+        }
+    }
+
+    #[test]
+    fn each_layout_violation_carries_its_own_message() {
+        use super::{LayoutViolation, MULTIPLE_SENTENCES, WRAPPED_SENTENCE};
+        assert_eq!(
+            LayoutViolation::MultipleSentences.message(),
+            MULTIPLE_SENTENCES
+        );
+        assert_eq!(LayoutViolation::WrappedSentence.message(), WRAPPED_SENTENCE);
+    }
+
+    #[test]
+    fn only_an_indented_line_after_a_list_item_continues_the_item() {
+        use super::{LayoutFinding, LayoutViolation, sentence_lines};
+        assert_eq!(
+            sentence_lines("- First item\n  continues here\n  and ends here"),
+            []
+        );
+        assert_eq!(
+            sentence_lines("First line\n  second line"),
+            [LayoutFinding {
+                line: 1,
+                column: 1,
+                violation: LayoutViolation::WrappedSentence,
+            }]
+        );
+    }
+
+    #[test]
+    fn sentence_starts_name_the_one_based_column_of_each_next_sentence() {
+        for (line, expected) in [
+            ("One. Two", &[6][..]),
+            ("One.  Two", &[7]),
+            ("One. (Two) three.", &[6]),
+            ("Wait! Now? Yes.", &[7, 12]),
+            ("一。二。", &[3]),
+            ("一。 二", &[4]),
+            ("One.", &[]),
+        ] {
+            assert_eq!(super::sentence_starts(line), expected, "{line}");
+        }
+    }
+
+    #[test]
     fn only_structured_coauthor_records_are_metadata() {
         for (line, expected) in [
             ("Co-authored-by: A. Human <a@example.com>", true),
@@ -635,6 +818,8 @@ mod tests {
             ("Co-authored-by: Person <a@example.com> More prose.", false),
             ("Co-authored-by: Person <a@example.com>\n", false),
             ("Co-authored-by: Person <a b@example.com>", false),
+            ("Co-authored-by: A>B <a@example.com>", false),
+            ("Co-authored-by: A<B <a@example.com>", false),
         ] {
             assert_eq!(super::coauthor_trailer(line.as_bytes()), expected, "{line}");
             super::proofs::spec_coauthor_trailer(line.as_bytes());
@@ -731,8 +916,14 @@ mod tests {
             assert!(sentence_starts(line).is_empty(), "{line}");
         }
         assert_eq!(classify(". text"), Line::Prose);
-        proofs::spec_layout("go\non.", Some(LayoutViolation::WrappedSentence));
-        proofs::spec_layout("go. next", Some(LayoutViolation::MultipleSentences));
+        proofs::spec_layout(
+            &sentence_lines("go\non."),
+            Some(LayoutViolation::WrappedSentence),
+        );
+        proofs::spec_layout(
+            &sentence_lines("go. next"),
+            Some(LayoutViolation::MultipleSentences),
+        );
     }
 
     #[test]
@@ -757,5 +948,229 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].line, 2);
         assert_eq!(findings[0].column, 1);
+    }
+
+    /// The scanning forms that the single-pass decisions replaced, kept as differential oracles.
+    mod reference {
+        use crate::prose_rules::{Line, closing};
+        use alloc::vec::Vec;
+
+        const ABBREVIATIONS: [&str; 16] = [
+            "e.g", "i.e", "etc", "vs", "cf", "approx", "no", "fig", "mr", "mrs", "ms", "dr", "st",
+            "inc", "ltd", "u.s",
+        ];
+        const COAUTHOR_KEY: &[u8] = b"Co-authored-by:";
+
+        pub fn coauthor_trailer(line: &[u8]) -> bool {
+            if line.iter().any(u8::is_ascii_control) {
+                return false;
+            }
+            let line = line.trim_ascii();
+            let Some(key) = line.get(..COAUTHOR_KEY.len()) else {
+                return false;
+            };
+            if !key.eq_ignore_ascii_case(COAUTHOR_KEY) {
+                return false;
+            }
+            let Some(fields) = line.get(COAUTHOR_KEY.len()..) else {
+                return false;
+            };
+            let fields = fields.trim_ascii();
+            let Some(fields) = fields.strip_suffix(b">") else {
+                return false;
+            };
+            let Some(open) = fields.iter().rposition(|&byte| byte == b'<') else {
+                return false;
+            };
+            let Some((name, address)) = fields.split_at_checked(open) else {
+                return false;
+            };
+            let Some(email) = address.strip_prefix(b"<") else {
+                return false;
+            };
+            if !name.ends_with(b" ")
+                || name.trim_ascii().is_empty()
+                || name.iter().any(|&byte| matches!(byte, b'<' | b'>'))
+                || email
+                    .iter()
+                    .any(|byte| !byte.is_ascii_graphic() || matches!(byte, b'<' | b'>'))
+            {
+                return false;
+            }
+            let mut parts = email.split(|&byte| byte == b'@');
+            parts.next().is_some_and(|part| !part.is_empty())
+                && parts.next().is_some_and(|part| !part.is_empty())
+                && parts.next().is_none()
+        }
+
+        pub fn classify(line: &str) -> Line {
+            let text = line.trim();
+            if text.is_empty()
+                || text.starts_with(['>', '|'])
+                || (text.starts_with("{{") && text.ends_with("}}"))
+                || (text.starts_with('#')
+                    && (text.trim_start_matches('#').is_empty()
+                        || text.trim_start_matches('#').starts_with([' ', '\t'])))
+                || text
+                    .chars()
+                    .all(|character| matches!(character, '-' | '=' | '*' | '_' | ' '))
+                || (((text.starts_with("**") && text.ends_with("**"))
+                    || (text.starts_with("__") && text.ends_with("__")))
+                    && !ends_sentence(text))
+            {
+                Line::Boundary
+            } else if text
+                .strip_prefix(['-', '+', '*'])
+                .is_some_and(|rest| rest.starts_with(' '))
+                || (text.starts_with(|character: char| character.is_ascii_digit())
+                    && text
+                        .trim_start_matches(|character: char| character.is_ascii_digit())
+                        .strip_prefix(['.', ')'])
+                        .is_some_and(|rest| rest.starts_with(' ')))
+            {
+                Line::List
+            } else if text.ends_with([':', '：']) {
+                Line::LeadIn
+            } else {
+                Line::Prose
+            }
+        }
+
+        pub fn ends_sentence(line: &str) -> bool {
+            line.trim_end()
+                .trim_end_matches(closing)
+                .ends_with(['.', '!', '?', '。', '！', '？'])
+        }
+
+        fn boundary(before: &str, character: char, after: &str) -> bool {
+            if matches!(character, '。' | '！' | '？') {
+                return true;
+            }
+            if !matches!(character, '.' | '!' | '?')
+                || !before
+                    .trim_end()
+                    .chars()
+                    .next_back()
+                    .is_some_and(|character| {
+                        character.is_ascii_alphanumeric()
+                            || !character.is_ascii()
+                            || closing(character)
+                            || matches!(character, '.' | '!' | '?')
+                    })
+                || !after.trim_start_matches(closing).starts_with(' ')
+            {
+                return false;
+            }
+            if character != '.' {
+                return true;
+            }
+            let word = before
+                .rsplit(|character: char| !character.is_ascii_alphanumeric() && character != '.')
+                .next()
+                .unwrap_or_default();
+            !(ABBREVIATIONS
+                .iter()
+                .any(|abbreviation| word.eq_ignore_ascii_case(abbreviation))
+                || (!word.is_empty()
+                    && word
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'.'))
+                || (word.len() == 1 && word.bytes().all(|byte| byte.is_ascii_uppercase())))
+        }
+
+        pub fn sentence_starts(line: &str) -> Vec<usize> {
+            let mut starts = Vec::new();
+            for (offset, character) in line.char_indices() {
+                let before = line.get(..offset).unwrap_or_default();
+                let after = line
+                    .get(offset + character.len_utf8()..)
+                    .unwrap_or_default();
+                if boundary(before, character, after)
+                    && let Some((start, _)) = after.char_indices().find(|&(_, character)| {
+                        !character.is_whitespace()
+                            && !closing(character)
+                            && !matches!(character, '。' | '！' | '？')
+                    })
+                {
+                    let column = line
+                        .get(..offset + character.len_utf8() + start)
+                        .unwrap_or_default()
+                        .chars()
+                        .count()
+                        + 1;
+                    if starts.last() != Some(&column) {
+                        starts.push(column);
+                    }
+                }
+            }
+            starts
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short line")]
+    fn single_pass_line_decisions_match_their_scanning_reference() {
+        const TOKENS: [&str; 42] = [
+            "", " ", "\t", "\u{3000}", ".", ". ", "!", "! ", "?", "? ", "。", "！", "？", ")", "’",
+            "」", "）", "*", "**", "_", "a", " a", "Z", "1", "1.2", "#", "- ", "+ ", "1. ", ">",
+            "|", "{{", "}}", ":", "：", "あ", "Ａ", "é", "e.g", "Mrs", "approx", "approxx",
+        ];
+        let mut line = alloc::string::String::new();
+        for first in TOKENS {
+            for second in TOKENS {
+                for third in TOKENS {
+                    line.clear();
+                    line.push_str(first);
+                    line.push_str(second);
+                    line.push_str(third);
+                    assert_eq!(classify(&line), reference::classify(&line), "{line:?}");
+                    assert_eq!(
+                        ends_sentence(&line),
+                        reference::ends_sentence(&line),
+                        "{line:?}"
+                    );
+                    assert_eq!(
+                        sentence_starts(&line),
+                        reference::sentence_starts(&line),
+                        "{line:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every short record")]
+    fn single_pass_coauthor_records_match_their_scanning_reference() {
+        const BYTES: [u8; 13] = [
+            b' ', b'a', b'A', b'<', b'>', b'@', b'.', b':', b'-', b'\t', 0, 0x7F, 0x80,
+        ];
+        let edits = |record: &[u8]| {
+            let mut edited = alloc::vec::Vec::new();
+            for index in 0..=record.len() {
+                let (head, tail) = record.split_at(index);
+                edited.push([head, tail.get(1..).unwrap_or_default()].concat());
+                for byte in BYTES {
+                    edited.push([head, &[byte], tail].concat());
+                    edited.push([head, &[byte], tail.get(1..).unwrap_or_default()].concat());
+                }
+            }
+            edited
+        };
+        for record in [
+            &b"Co-authored-by: a <b@c>"[..],
+            b" co-AUTHORED-BY:a\x80  <b.c@d> ",
+        ] {
+            for once in edits(record) {
+                for twice in edits(&once) {
+                    assert_eq!(
+                        super::coauthor_trailer(&twice),
+                        reference::coauthor_trailer(&twice),
+                        "{:?}",
+                        alloc::string::String::from_utf8_lossy(&twice)
+                    );
+                }
+            }
+        }
     }
 }

@@ -453,13 +453,19 @@ mod tests {
 
     #[test]
     fn every_short_word_and_long_flag_meets_the_token_specification() {
-        for word in crate::domain::words(b"-ihfFXGEgTt=x", 5) {
+        // Miri runs about 50,000 times slower, so it checks the shortest words of the same alphabets.
+        let (short, tail) = if cfg!(miri) {
+            (2, 1)
+        } else {
+            (5, proofs::TAIL)
+        };
+        for word in crate::domain::words(b"-ihfFXGEgTt=x", short) {
             proofs::spec_token(&word);
         }
         for word in proofs::LONG_WORDS {
             proofs::spec_token(word.as_bytes());
         }
-        let tails = crate::domain::words(b"=GETgetPOSx-", proofs::TAIL);
+        let tails = crate::domain::words(b"=GETgetPOSx-", tail);
         for prefix in [
             b"--method".as_slice(),
             b"--field",
@@ -469,6 +475,22 @@ mod tests {
         ] {
             for tail in &tails {
                 proofs::spec_token(&[prefix, tail.as_slice()].concat());
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_listed_subcommands_read_outside_the_api() {
+        for first in proofs::COMMANDS
+            .into_iter()
+            .filter(|command| *command != "api")
+        {
+            for second in proofs::COMMANDS {
+                assert_eq!(
+                    verdict(&[first, second]) == Verdict::Admit,
+                    READERS.contains(&(first, second)),
+                    "{first} {second}"
+                );
             }
         }
     }

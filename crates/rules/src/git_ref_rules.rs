@@ -118,6 +118,7 @@ mod proofs {
         let pushes: bool = kani::any();
         spec_throwaway(under_temporary, pushes);
         kani::cover!(throwaway_admits(under_temporary, pushes));
+        kani::cover!(!throwaway_admits(under_temporary, pushes));
     }
 }
 

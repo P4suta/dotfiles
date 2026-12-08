@@ -256,31 +256,31 @@ pub fn keep_mise_line(line: &[u8]) -> bool {
 mod proofs {
     use super::*;
 
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const NU_QUOTED: &[u8; 76] =
         b"    PROMPT_MULTILINE_INDICATOR: (\n        ^'/p' prompt --continuation\n    )\n";
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const NU_BARE: &[u8; 74] =
         b"    PROMPT_MULTILINE_INDICATOR: (\n        ^/p prompt --continuation\n    )\n";
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const ZSH: &[u8; 38] = b"PROMPT2=\"$(/p prompt --continuation)\"\n";
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const CELL_BITS: usize = 2;
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const CELLS_PER_BYTE: usize = 4;
     #[cfg(kani)]
     const BYTE_VALUES: usize = 256;
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const PACKED_BYTES: usize = 64;
     #[cfg(kani)]
     const CELL_UNEVALUATED: u8 = 0;
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const CELL_REJECT: u8 = 1;
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const CELL_ACCEPT: u8 = 2;
     #[cfg(kani)]
     const CELL_INVALID: u8 = 3;
-    #[cfg(kani)]
+    #[cfg(any(test, kani))]
     const CELL_MASK: u8 = 3;
 
     #[cfg(kani)]
@@ -319,18 +319,13 @@ mod proofs {
         kani::cover!(other != key);
     }
 
+    /// The verdict of `continuation` for every byte at `offset` of `original`, packed as `insert_cell` stores it.
     #[cfg(kani)]
-    struct ContinuationRow {
-        offset: usize,
-        cells: [u8; PACKED_BYTES],
-    }
-
-    #[cfg(kani)]
-    const fn continuation_row<const N: usize>(
+    const fn continuation_cells<const N: usize>(
         shell: Shell,
         original: &[u8; N],
         offset: usize,
-    ) -> ContinuationRow {
+    ) -> [u8; PACKED_BYTES] {
         assert!(offset < N);
         let mut cells = [CELL_UNEVALUATED; PACKED_BYTES];
         let mut byte = 0;
@@ -345,27 +340,119 @@ mod proofs {
             );
             byte += 1;
         }
-        ContinuationRow { offset, cells }
+        cells
+    }
+
+    // Each table holds `continuation_cells` for every offset, so the verifier reads constants instead of running the rule.
+    // Evaluating the rule at compile time instead took the Kani compiler ten minutes, past the proof budget.
+    // `continuation_tables_hold_the_rule_for_every_changed_byte` recomputes every cell from `continuation`.
+    // When a table is stale, that test fails with the file's replacement text.
+    #[cfg(any(test, kani))]
+    const NU_BARE_CELLS: [[u8; PACKED_BYTES]; NU_BARE.len()] =
+        include!("shell_cache_cells/nu_bare.in");
+    #[cfg(any(test, kani))]
+    const NU_QUOTED_CELLS: [[u8; PACKED_BYTES]; NU_QUOTED.len()] =
+        include!("shell_cache_cells/nu_quoted.in");
+    #[cfg(any(test, kani))]
+    const ZSH_CELLS: [[u8; PACKED_BYTES]; ZSH.len()] = include!("shell_cache_cells/zsh.in");
+
+    /// Decodes each cell of `table` and compares it with `continuation` on the changed input.
+    #[cfg(test)]
+    fn assert_table<const N: usize>(
+        shell: Shell,
+        original: &[u8; N],
+        table: &[[u8; PACKED_BYTES]; N],
+    ) {
+        for (offset, cells) in table.iter().enumerate() {
+            for byte in 0..=u8::MAX {
+                let mut input = *original;
+                if let Some(changed) = input.get_mut(offset) {
+                    *changed = byte;
+                }
+                let key = usize::from(byte);
+                let packed = cells.get(key / CELLS_PER_BYTE).copied().unwrap_or_default();
+                let cell = (packed >> (key % CELLS_PER_BYTE * CELL_BITS)) & CELL_MASK;
+                let expected = if continuation(shell, &input).is_some() {
+                    CELL_ACCEPT
+                } else {
+                    CELL_REJECT
+                };
+                assert_eq!(cell, expected, "{offset} {byte}");
+            }
+        }
+    }
+
+    /// Writes the cell file of `original`, with one row of packed `continuation` cells for each offset.
+    #[cfg(test)]
+    fn table_text<const N: usize>(shell: Shell, original: &[u8; N]) -> alloc::string::String {
+        use core::fmt::Write as _;
+        let mut text = alloc::string::String::from("[\n");
+        for offset in 0..N {
+            let mut cells = [0; PACKED_BYTES];
+            for byte in 0..=u8::MAX {
+                let mut input = *original;
+                if let Some(changed) = input.get_mut(offset) {
+                    *changed = byte;
+                }
+                let cell = if continuation(shell, &input).is_some() {
+                    CELL_ACCEPT
+                } else {
+                    CELL_REJECT
+                };
+                let key = usize::from(byte);
+                if let Some(packed) = cells.get_mut(key / CELLS_PER_BYTE) {
+                    *packed |= cell << (key % CELLS_PER_BYTE * CELL_BITS);
+                }
+            }
+            text.push_str("    *b\"");
+            for packed in cells {
+                let written = write!(text, "\\x{packed:02x}");
+                assert!(written.is_ok());
+            }
+            text.push_str("\",\n");
+        }
+        text.push_str("]\n");
+        text
+    }
+
+    #[cfg(test)]
+    fn assert_text<const N: usize>(shell: Shell, original: &[u8; N], file: &str, committed: &str) {
+        let expected = table_text(shell, original);
+        assert!(
+            committed == expected,
+            "shell_cache_cells/{file} is stale, so replace its contents with:\n{expected}"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri takes hours over every changed byte")]
+    fn continuation_tables_hold_the_rule_for_every_changed_byte() {
+        assert_text(
+            Shell::Nu,
+            NU_BARE,
+            "nu_bare.in",
+            include_str!("shell_cache_cells/nu_bare.in"),
+        );
+        assert_text(
+            Shell::Nu,
+            NU_QUOTED,
+            "nu_quoted.in",
+            include_str!("shell_cache_cells/nu_quoted.in"),
+        );
+        assert_text(
+            Shell::Zsh,
+            ZSH,
+            "zsh.in",
+            include_str!("shell_cache_cells/zsh.in"),
+        );
+        assert_table(Shell::Nu, NU_BARE, &NU_BARE_CELLS);
+        assert_table(Shell::Nu, NU_QUOTED, &NU_QUOTED_CELLS);
+        assert_table(Shell::Zsh, ZSH, &ZSH_CELLS);
     }
 
     #[cfg(kani)]
-    macro_rules! continuation_rows {
-        ($shell:expr, $original:ident; $($offset:literal),+ $(,)?) => {
-            [$(const { continuation_row($shell, $original, $offset) }),+]
-        };
-    }
-
-    #[cfg(kani)]
-    const NU_BARE_ROWS: [ContinuationRow; NU_BARE.len()] = continuation_rows!(Shell::Nu, NU_BARE; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73);
-    #[cfg(kani)]
-    const NU_QUOTED_ROWS: [ContinuationRow; NU_QUOTED.len()] = continuation_rows!(Shell::Nu, NU_QUOTED; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75);
-    #[cfg(kani)]
-    const ZSH_ROWS: [ContinuationRow; ZSH.len()] = continuation_rows!(Shell::Zsh, ZSH; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37);
-
-    #[cfg(kani)]
-    fn evaluated_continuation(row: &ContinuationRow, offset: usize, byte: u8) -> bool {
-        assert_eq!(row.offset, offset);
-        match raw_cell(&row.cells, byte) {
+    fn evaluated_continuation(cells: &[u8; PACKED_BYTES], byte: u8) -> bool {
+        match raw_cell(cells, byte) {
             CELL_REJECT => false,
             CELL_ACCEPT => true,
             CELL_UNEVALUATED => panic!("CTFE row must evaluate every admitted input"),
@@ -380,7 +467,7 @@ mod proofs {
         range: Range<u8>,
         bare_nu: bool,
         original: &[u8; N],
-        rows: &[ContinuationRow; N],
+        rows: &[[u8; PACKED_BYTES]; N],
     ) {
         let path = match shell {
             Shell::Nu if bare_nu => NU_CONTINUATION_START.len() + 1 + NU_BARE_COMMAND_START.len(),
@@ -403,10 +490,7 @@ mod proofs {
         } else {
             original.get(offset) == Some(&byte)
         };
-        assert_eq!(
-            evaluated_continuation(&rows[offset], offset, byte),
-            expected
-        );
+        assert_eq!(evaluated_continuation(&rows[offset], byte), expected);
         kani::cover!(expected);
         kani::cover!(!expected);
     }
@@ -417,9 +501,9 @@ mod proofs {
     fn nu_continuation_shape_bytes_zero_through_thirty_one() {
         let bare_nu: bool = kani::any();
         if bare_nu {
-            changed_continuation(Shell::Nu, 0..32, true, NU_BARE, &NU_BARE_ROWS);
+            changed_continuation(Shell::Nu, 0..32, true, NU_BARE, &NU_BARE_CELLS);
         } else {
-            changed_continuation(Shell::Nu, 0..32, false, NU_QUOTED, &NU_QUOTED_ROWS);
+            changed_continuation(Shell::Nu, 0..32, false, NU_QUOTED, &NU_QUOTED_CELLS);
         }
     }
 
@@ -429,9 +513,9 @@ mod proofs {
     fn nu_continuation_shape_bytes_thirty_two_through_sixty_three() {
         let bare_nu: bool = kani::any();
         if bare_nu {
-            changed_continuation(Shell::Nu, 32..64, true, NU_BARE, &NU_BARE_ROWS);
+            changed_continuation(Shell::Nu, 32..64, true, NU_BARE, &NU_BARE_CELLS);
         } else {
-            changed_continuation(Shell::Nu, 32..64, false, NU_QUOTED, &NU_QUOTED_ROWS);
+            changed_continuation(Shell::Nu, 32..64, false, NU_QUOTED, &NU_QUOTED_CELLS);
         }
     }
 
@@ -446,7 +530,7 @@ mod proofs {
                 64..u8::try_from(NU_BARE.len()).unwrap(),
                 true,
                 NU_BARE,
-                &NU_BARE_ROWS,
+                &NU_BARE_CELLS,
             );
         } else {
             changed_continuation(
@@ -454,7 +538,7 @@ mod proofs {
                 64..u8::try_from(NU_QUOTED.len()).unwrap(),
                 false,
                 NU_QUOTED,
-                &NU_QUOTED_ROWS,
+                &NU_QUOTED_CELLS,
             );
         }
     }
@@ -463,7 +547,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(101)]
     fn zsh_continuation_shape_bytes_zero_through_thirty_one() {
-        changed_continuation(Shell::Zsh, 0..32, false, ZSH, &ZSH_ROWS);
+        changed_continuation(Shell::Zsh, 0..32, false, ZSH, &ZSH_CELLS);
     }
 
     #[cfg(kani)]
@@ -475,7 +559,7 @@ mod proofs {
             32..u8::try_from(ZSH.len()).unwrap(),
             false,
             ZSH,
-            &ZSH_ROWS,
+            &ZSH_CELLS,
         );
     }
 
@@ -483,34 +567,31 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(201)]
     fn continuation_requires_a_line_boundary_and_a_unique_assignment() {
-        const BARE_BOUNDARY: ContinuationRow = const {
+        const BARE_BOUNDARY: [u8; PACKED_BYTES] = const {
             let mut input = [0u8; NU_BARE.len() + 1];
             let mut index = 0;
             while index < NU_BARE.len() {
                 input[index + 1] = NU_BARE[index];
                 index += 1;
             }
-            continuation_row(Shell::Nu, &input, 0)
+            continuation_cells(Shell::Nu, &input, 0)
         };
-        const QUOTED_BOUNDARY: ContinuationRow = const {
+        const QUOTED_BOUNDARY: [u8; PACKED_BYTES] = const {
             let mut input = [0u8; NU_QUOTED.len() + 1];
             let mut index = 0;
             while index < NU_QUOTED.len() {
                 input[index + 1] = NU_QUOTED[index];
                 index += 1;
             }
-            continuation_row(Shell::Nu, &input, 0)
+            continuation_cells(Shell::Nu, &input, 0)
         };
         let byte: u8 = kani::any();
         assert!(const { continuation(Shell::Nu, NU_BARE).is_some() });
-        assert_eq!(
-            evaluated_continuation(&BARE_BOUNDARY, 0, byte),
-            byte == b'\n'
-        );
+        assert_eq!(evaluated_continuation(&BARE_BOUNDARY, byte), byte == b'\n');
         let quoted_byte: u8 = kani::any();
         assert!(const { continuation(Shell::Nu, NU_QUOTED).is_some() });
         assert_eq!(
-            evaluated_continuation(&QUOTED_BOUNDARY, 0, quoted_byte),
+            evaluated_continuation(&QUOTED_BOUNDARY, quoted_byte),
             quoted_byte == b'\n'
         );
         assert!(

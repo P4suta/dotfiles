@@ -36,7 +36,7 @@ pub const fn issue_link(
     open_issue: bool,
     linked: bool,
 ) -> IssueLinkDecision {
-    if authenticated == 0 || owner == 0 || authenticated != owner {
+    if owner == 0 || authenticated != owner {
         IssueLinkDecision::NotOwner
     } else if !open_pull {
         IssueLinkDecision::ClosedPull

@@ -619,6 +619,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn house_style_refuses_only_an_authored_japanese_match() {
+        for japanese in [false, true] {
+            for literal in [false, true] {
+                for matched in [false, true] {
+                    let expected = matches!((japanese, literal, matched), (true, false, true));
+                    assert_eq!(
+                        house_style_violation(japanese, literal, matched),
+                        expected,
+                        "japanese={japanese} literal={literal} matched={matched}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_paragraph_without_compared_words_is_never_near_reuse() {
+        let empty = Reuse {
+            exact: false,
+            facts_match: true,
+            characters: DUPLICATE_CHARACTERS,
+            words: DUPLICATE_WORDS,
+            shared: 0,
+            union: 0,
+        };
+        assert_eq!(duplication(empty), ReuseKind::None);
+        assert_eq!(
+            duplication(Reuse {
+                shared: 1,
+                union: 1,
+                ..empty
+            }),
+            ReuseKind::Near
+        );
+    }
+
+    #[test]
     fn retained_findings_never_hide_errors_or_incomplete_decisions() {
         let complete = ReviewCoverage {
             expected: 2,

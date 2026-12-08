@@ -376,11 +376,12 @@ fn assert_registered_catalog_keeps_non_git_lint(fixture: &Fixture, home: &Path) 
     Ok(())
 }
 
-fn assert_corrupted_registration_blocks_lint(fixture: &Fixture, home: &Path) -> Result<()> {
-    fs::write(
-        fixture.root.join("vendor/publisher/upstream.crate"),
-        b"changed archive",
-    )?;
+fn assert_corrupted_registration_blocks_lint(
+    fixture: &Fixture,
+    home: &Path,
+    archive_path: &str,
+) -> Result<()> {
+    fs::write(fixture.root.join(archive_path), b"changed archive")?;
     let event = serde_json::json!({
         "tool_name": "Write", "cwd": fixture.root,
         "tool_input": {"file_path": "vendor/publisher/src/lib.rs"}
@@ -404,6 +405,90 @@ fn assert_corrupted_registration_blocks_lint(fixture: &Fixture, home: &Path) -> 
 
 #[test]
 fn registered_upstream_preserves_original_findings_but_rejects_local_additions() -> Result<()> {
+    check_registered_archive("vendor/publisher/upstream.crate")
+}
+
+#[test]
+fn a_repository_relative_archive_preserves_staged_publisher_comments() -> Result<()> {
+    check_registered_archive("vendor/archives/publisher.crate")
+}
+
+#[test]
+#[ignore = "requires the reviewed str0m 0.25.0 source archive"]
+fn the_reviewed_str0m_archive_registers_from_a_sibling_path_and_keeps_publisher_comments()
+-> Result<()> {
+    use std::io::Read as _;
+    const ARCHIVE: &str = "vendor/archives/str0m-0.25.0.crate";
+    const LIBRARY: &str = "vendor/str0m/src/lib.rs";
+    const BLOCK: &str = r#""decision":"block""#;
+    let bytes = fs::read(
+        std::env::var_os("DOTFILES_TEST_STR0M_ARCHIVE")
+            .context("supply the reviewed str0m 0.25.0 archive")?,
+    )?;
+    let mut library = Vec::new();
+    for entry in tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice())).entries()? {
+        let mut entry = entry?;
+        if entry.path()?.as_ref() == Path::new("str0m-0.25.0/src/lib.rs") {
+            entry.read_to_end(&mut library)?;
+        }
+    }
+    ensure!(
+        String::from_utf8(library.clone())?.contains("//!"),
+        "the str0m library has no publisher comments"
+    );
+    let fixture = Fixture::unborn()?;
+    let home = fixture.scope.path().join("home");
+    hook_catalog::install(&home)?;
+    fixture.write(LIBRARY, &String::from_utf8(library.clone())?)?;
+    fs::create_dir_all(fixture.root.join("vendor/archives"))?;
+    fs::write(fixture.root.join(ARCHIVE), &bytes)?;
+    fixture.stage()?;
+    let blocked = fixture.agent(&home, &["assure", "stop"], &serde_json::json!({}))?;
+    assert!(
+        String::from_utf8_lossy(&blocked.stdout).contains(BLOCK),
+        "{blocked:?}"
+    );
+    let undecided = fixture.agent(
+        &home,
+        &["upstream", "tidy", "--staged", LIBRARY],
+        &serde_json::json!({}),
+    )?;
+    assert!(!undecided.status.success(), "{undecided:?}");
+    let registered = fixture.agent(
+        &home,
+        &[
+            "upstream",
+            "register-archive",
+            "--directory",
+            "vendor/str0m",
+            "--archive",
+            ARCHIVE,
+            "--prefix",
+            "str0m-0.25.0",
+            "--sha256",
+            "357c7e453c033c8bb59e912312f9f9ff07c2a9ce7268bcb94f0c828a5b47e58f",
+            "--origin",
+            "https://static.crates.io/crates/str0m/str0m-0.25.0.crate",
+        ],
+        &serde_json::json!({}),
+    )?;
+    assert!(registered.status.success(), "{registered:?}");
+    let admitted = fixture.agent(&home, &["assure", "stop"], &serde_json::json!({}))?;
+    assert!(
+        admitted.status.success() && !String::from_utf8_lossy(&admitted.stdout).contains(BLOCK),
+        "{admitted:?}"
+    );
+    let tidy = fixture.agent(
+        &home,
+        &["upstream", "tidy", "--staged", LIBRARY],
+        &serde_json::json!({}),
+    )?;
+    assert!(tidy.status.success(), "{tidy:?}");
+    assert_eq!(fs::read(fixture.root.join(LIBRARY))?, library);
+    Ok(())
+}
+
+fn check_registered_archive(archive_path: &str) -> Result<()> {
     use sha2::{Digest, Sha256};
     let fixture = Fixture::unborn()?;
     let home = fixture.scope.path().join("home");
@@ -424,7 +509,9 @@ fn registered_upstream_preserves_original_findings_but_rejects_local_additions()
         original.as_bytes(),
     )?;
     let bytes = archive.into_inner()?.finish()?;
-    fs::write(fixture.root.join("vendor/publisher/upstream.crate"), &bytes)?;
+    let archive_file = fixture.root.join(archive_path);
+    fs::create_dir_all(archive_file.parent().unwrap())?;
+    fs::write(archive_file, &bytes)?;
     fixture.stage()?;
     let denied = fixture.agent(&home, &["assure", "stop"], &serde_json::json!({}))?;
     assert!(
@@ -440,7 +527,7 @@ fn registered_upstream_preserves_original_findings_but_rejects_local_additions()
             "--directory",
             "vendor/publisher",
             "--archive",
-            "vendor/publisher/upstream.crate",
+            archive_path,
             "--prefix",
             "publisher-1.0.0",
             "--sha256",
@@ -497,7 +584,7 @@ fn registered_upstream_preserves_original_findings_but_rejects_local_additions()
         String::from_utf8_lossy(&denied.stdout).contains("parser has no owner"),
         "{denied:?}"
     );
-    assert_corrupted_registration_blocks_lint(&fixture, &home)?;
+    assert_corrupted_registration_blocks_lint(&fixture, &home, archive_path)?;
     Ok(())
 }
 

@@ -805,8 +805,6 @@ mod tests {
     fn examples_share_one_miri_test() {
         every_input_meets_the_verdict_specification();
         redirects_into_files_are_refused();
-        standard_input_bodies_include_heredocs_and_piped_words();
-        commands_that_send_no_body_have_no_sources();
         a_program_name_drops_its_directory_case_and_suffixes();
         refusals_name_a_next_action();
         the_scanner_reads_quotes_escapes_and_separators_into_tokens();
@@ -817,8 +815,9 @@ mod tests {
         an_assignment_names_a_variable_before_its_equals_sign();
         each_interpreter_runs_inline_only_through_its_own_flags();
         a_command_prefix_is_skipped_only_for_mise_and_the_wrappers();
-        api_and_command_bodies_come_from_every_flag_form();
-        standard_input_takes_the_words_of_every_other_command();
+        only_a_whole_word_brace_separates_commands();
+        nested_shell_scripts_name_targets_down_to_the_maximum_depth();
+        only_a_shell_with_a_short_c_flag_runs_its_next_word_as_a_script();
     }
     #[cfg_attr(not(miri), test)]
     fn every_input_meets_the_verdict_specification() {
@@ -937,6 +936,40 @@ mod tests {
         ] {
             assert_eq!(inspect(command), REFUSED_FILE, "{command}");
         }
+    }
+
+    fn nested(wrappers: usize, wrap: &dyn Fn(usize, &str) -> String) -> String {
+        (0..wrappers).fold(String::from("echo x > out"), |inner, level| {
+            wrap(level, &inner)
+        })
+    }
+
+    #[cfg_attr(not(miri), test)]
+    fn nested_shell_scripts_name_targets_down_to_the_maximum_depth() {
+        let quoted =
+            |_: usize, inner: &str| alloc::format!("sh -c '{}'", inner.replace('\'', "'\\''"));
+        let heredoc =
+            |level: usize, inner: &str| alloc::format!("bash <<E{level}\n{inner}\nE{level}");
+        for wrap in [&quoted as &dyn Fn(usize, &str) -> String, &heredoc] {
+            assert_eq!(write_targets(&nested(1, wrap)), ["out"]);
+            assert_eq!(write_targets(&nested(SCRIPT_DEPTH, wrap)), ["out"]);
+            assert_eq!(write_targets(&nested(SCRIPT_DEPTH + 1, wrap)), [""; 0]);
+        }
+    }
+
+    #[cfg_attr(not(miri), test)]
+    fn only_a_shell_with_a_short_c_flag_runs_its_next_word_as_a_script() {
+        assert_eq!(write_targets("bash -c 'echo x > out'"), ["out"]);
+        assert_eq!(write_targets("bash -lc 'echo x > out'"), ["out"]);
+        for command in [
+            "python -c 'echo x > out'",
+            "bash cmd 'echo x > out'",
+            "bash --rcfile 'echo x > out'",
+        ] {
+            assert_eq!(write_targets(command), [""; 0], "{command}");
+        }
+        assert_eq!(Target("out".into()), "out");
+        assert_ne!(Target("out".into()), "other");
     }
 
     #[cfg_attr(not(miri), test)]

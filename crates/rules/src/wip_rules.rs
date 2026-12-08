@@ -409,6 +409,38 @@ mod tests {
     const BOUNDARIES: [u32; 5] = [0, 1, 2, u32::MAX - 1, u32::MAX];
 
     #[test]
+    fn independent_work_on_either_end_of_a_link_is_refused() {
+        for (child, parent) in [(true, false), (false, true), (true, true)] {
+            let members = [
+                StackMember {
+                    parent: None,
+                    independent: parent,
+                },
+                StackMember {
+                    parent: Some(0),
+                    independent: child,
+                },
+            ];
+            assert_eq!(
+                workload(&members).err(),
+                Some(InvalidWork::IndependentLink),
+                "child={child} parent={parent}"
+            );
+        }
+        let linked = [
+            StackMember {
+                parent: None,
+                independent: false,
+            },
+            StackMember {
+                parent: Some(0),
+                independent: false,
+            },
+        ];
+        assert!(workload(&linked).is_ok());
+    }
+
+    #[test]
     fn stack_linking_requires_a_distinct_owned_open_selection() {
         for members in [0, 1, 2, 3, usize::MAX] {
             for distinct in [true, false] {
