@@ -3100,8 +3100,8 @@ fn execute_rules(prepared: PreparedRules) -> Result<(usize, usize)> {
     });
     checks.run("source binding", || {
         ensure!(
-            fs::read(&path)? == original,
-            "production proof source {source} changed during verification"
+            fs::read(&path)? == original && input.sources_unchanged(&root)?,
+            "production proof source {source} or a file that it includes changed during verification"
         );
         Ok(())
     });

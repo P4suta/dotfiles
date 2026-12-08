@@ -156,6 +156,13 @@ pub(crate) struct KaniInput {
     version: String,
 }
 
+impl KaniInput {
+    /// Whether the subject and every file that it includes still hold the bytes that this identity names.
+    pub(crate) fn sources_unchanged(&self, root: &Path) -> Result<bool> {
+        Ok(subject_digest(root, &self.source)? == self.source_hash)
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Anchor {
@@ -1331,6 +1338,25 @@ mod tests {
         );
         fs::remove_file(&table)?;
         assert!(kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_kani_identity_notices_an_included_file_that_changed_after_it_was_taken() -> Result<()> {
+        const SUBJECT: &str = "rules/subject.rs";
+        let scope = tempfile::tempdir()?;
+        fs::create_dir_all(scope.path().join("rules/cells"))?;
+        fs::write(
+            scope.path().join(SUBJECT),
+            br#"const CELLS: [u8; 1] = include!("cells/table.in");"#,
+        )?;
+        let table = scope.path().join("rules/cells/table.in");
+        fs::write(&table, b"[0]")?;
+        let flags = BTreeSet::from(["stubbing"]);
+        let input = kani_input(scope.path(), SUBJECT, "probe", &flags, "verifier", "engine")?;
+        assert!(input.sources_unchanged(scope.path())?);
+        fs::write(&table, b"[1]")?;
+        assert!(!input.sources_unchanged(scope.path())?);
         Ok(())
     }
 
