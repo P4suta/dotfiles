@@ -22,7 +22,7 @@ A recorded commit source must remain an ancestor of the current head.
 An unborn source counts only until the same or a later revision, a current selection on the branch, or the checkout shows a commit on the branch.
 A branch recreated under the same name after an unrecorded commit still counts as unborn.
 Selection also refuses a replacement that would leave a dirty path outside every open selection, and names the paths to include in `--path`.
-When the new paths already cover such a path, selection instead reports the earlier selection that's no longer current.
+When the new paths already cover such a path, selection also reports the earlier selection that's no longer current.
 Selection uses Git's tracked changes and nonignored untracked paths without reading generated artifact contents.
 If a committed or indexed `.gitignore` is missing, selection names that file and requires its restoration before listing untracked artifacts.
 Local issues can register separate or overlapping scopes.

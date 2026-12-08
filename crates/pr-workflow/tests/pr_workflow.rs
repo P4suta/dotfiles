@@ -2483,7 +2483,20 @@ fn a_local_reselection_behind_a_stale_selection_names_the_stale_source() -> Resu
     );
     git(root, &["reset", "--quiet", "--hard", first.trim()])?;
     fs::write(root.join("lib.rs"), "pub fn library() { /* repaired */ }\n")?;
+    fs::write(root.join("main.rs"), "fn main() { /* repaired */ }\n")?;
     let before = fs::read(fixture.state()?)?;
+    let narrowed = fixture.select("1", &["lib.rs"])?;
+    let refusal = String::from_utf8_lossy(&narrowed.stderr);
+    assert!(!narrowed.status.success());
+    assert!(
+        refusal.contains("an earlier selection of dirty path lib.rs is no longer current"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("main.rs; include them in --path"),
+        "{refusal}"
+    );
+    assert_eq!(fs::read(fixture.state()?)?, before);
     let reselected = fixture.select("1", &["main.rs", "lib.rs"])?;
     let refusal = String::from_utf8_lossy(&reselected.stderr);
     assert!(!reselected.status.success());

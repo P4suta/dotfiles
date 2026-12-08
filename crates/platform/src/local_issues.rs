@@ -465,21 +465,32 @@ pub fn select(root: &Path, issue: u64, scopes: &[PathBuf]) -> Result<()> {
         .retain(|previous| previous.issue != issue || previous.branch != selection.branch);
     project.selections.push(selection);
     let mut stranded = Vec::new();
+    let mut stale = None;
     for path in &dirty {
         if let Err(error) = check_path(&root, &project, path) {
             if context::scoped(&scopes, path) {
-                return Err(error.context(format!(
-                    "an earlier selection of dirty path {path} is no longer current"
-                )));
+                stale.get_or_insert((path, error));
+            } else {
+                stranded.push(path.as_str());
             }
-            stranded.push(path.as_str());
         }
     }
-    ensure!(
-        stranded.is_empty(),
-        "local selection would leave dirty paths without a selected open local issue: {}; include them in --path",
-        stranded.join(", ")
-    );
+    let unselected = (!stranded.is_empty()).then(|| {
+        format!(
+            "local selection would leave dirty paths without a selected open local issue: {}; include them in --path",
+            stranded.join(", ")
+        )
+    });
+    if let Some((path, error)) = stale {
+        let mut message = format!("an earlier selection of dirty path {path} is no longer current");
+        if let Some(unselected) = unselected {
+            message = format!("{message}; {unselected}");
+        }
+        return Err(error.context(message));
+    }
+    if let Some(unselected) = unselected {
+        anyhow::bail!(unselected);
+    }
     save(&root, &home, &mut project, Persistence::Local)
 }
 
