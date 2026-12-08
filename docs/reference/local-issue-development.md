@@ -18,7 +18,8 @@ Issue creation applies the normal issue document checks.
 Selection refuses existing dirty implementation outside open issue scopes registered before those edits.
 An earlier selection of the same open issue and branch also registers a dirty path when the verified local history holds it.
 That history counts only when each earlier revision of the same project links to the next by the SHA-256 digest of its record, down to the first revision.
-A recorded commit source must remain an ancestor of the current head, and an unborn source counts only while the branch has no recorded or actual commit.
+A recorded commit source must remain an ancestor of the current head.
+An unborn source counts only until the same or a later revision, a current selection on the branch, or the checkout shows a commit on the branch.
 Selection also refuses a replacement that would leave a dirty path outside every open selection, and names the paths to include in `--path`.
 Selection uses Git's tracked changes and nonignored untracked paths without reading generated artifact contents.
 If a committed or indexed `.gitignore` is missing, selection names that file and requires its restoration before listing untracked artifacts.

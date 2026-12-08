@@ -2455,6 +2455,74 @@ fn a_local_selection_stops_recovering_unborn_selections_after_the_first_commit()
 }
 
 #[test]
+fn a_local_reselection_keeps_its_place_ahead_of_a_stale_selection() -> Result<()> {
+    let fixture = InitialImportFixture::imported_pair()?;
+    let root = fixture.project.path();
+    git(root, &["commit", "--quiet", "-m", "feat: preserve source"])?;
+    let first = git(root, &["rev-parse", "HEAD"])?;
+    assert!(fixture.command(&["check"])?.output()?.status.success());
+    let body = fixture.home.path().join("issue.md");
+    assert!(
+        fixture
+            .command(&["create", "--title", "Repair library", "--body-file"])?
+            .arg(&body)
+            .output()?
+            .status
+            .success()
+    );
+    fs::write(root.join("main.rs"), "fn main() { /* later */ }\n")?;
+    git(
+        root,
+        &["commit", "--quiet", "--all", "-m", "feat: move ahead"],
+    )?;
+    let later = fixture.select("2", &["lib.rs"])?;
+    assert!(
+        later.status.success(),
+        "{}",
+        String::from_utf8_lossy(&later.stderr)
+    );
+    git(root, &["reset", "--quiet", "--hard", first.trim()])?;
+    fs::write(root.join("lib.rs"), "pub fn library() { /* repaired */ }\n")?;
+    let reselected = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(
+        reselected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reselected.stderr)
+    );
+    let checked = fixture.command(&["check"])?.output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn local_selection_recovery_ignores_unreadable_records_outside_the_chain() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = InitialImportFixture::stranded_addition()?;
+    let stray = fixture
+        .state()?
+        .with_extension("history")
+        .join("stray.json");
+    fs::write(&stray, "{}\n")?;
+    fs::set_permissions(&stray, fs::Permissions::from_mode(0o000))?;
+    if fs::read(&stray).is_ok() {
+        return Ok(());
+    }
+    let recovered = fixture.select("1", &["src"])?;
+    fs::set_permissions(&stray, fs::Permissions::from_mode(0o600))?;
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_full_local_selection_recovers_paths_added_under_an_earlier_selection() -> Result<()> {
     let fixture = InitialImportFixture::stranded_addition()?;
     let root = fixture.project.path();
