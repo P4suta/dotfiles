@@ -14,7 +14,7 @@ The commit hook and [selection](import-unborn-artifacts-after-same-issue-selecti
 
 A dirty path also counts as registered when an earlier selection of the same open issue and branch holds it.
 Recovery trusts only records that the accepted state reaches through SHA-256 links of record bytes, with consecutive revisions and one project identity to revision 1.
-A recorded commit must remain an ancestor of the head, and an unborn source counts only until the branch shows a commit.
+A recorded commit must remain an ancestor of the head, and an unborn source counts only until the checkout or the same or a later revision shows a commit on the branch.
 Selection refuses a replacement that leaves a dirty path unselected.
 
 ## Alternatives

@@ -459,10 +459,14 @@ pub fn select(root: &Path, issue: u64, scopes: &[PathBuf]) -> Result<()> {
             }
         }
     }
-    project
+    match project
         .selections
-        .retain(|previous| previous.issue != issue || previous.branch != selection.branch);
-    project.selections.push(selection);
+        .iter_mut()
+        .find(|previous| previous.issue == issue && previous.branch == selection.branch)
+    {
+        Some(previous) => *previous = selection,
+        None => project.selections.push(selection),
+    }
     let stranded = dirty
         .iter()
         .filter(|path| check_path(&root, &project, path).is_err())
@@ -489,8 +493,9 @@ fn verified_history(root: &Path, home: &Path, project: &Project) -> Result<Vec<P
     let mut records = BTreeMap::new();
     for entry in fs::read_dir(&history)? {
         let entry = entry?;
-        if entry.file_type()?.is_file() {
-            let bytes = fs::read(entry.path())?;
+        if entry.file_type()?.is_file()
+            && let Ok(bytes) = fs::read(entry.path())
+        {
             records.insert(crate::build_inputs::hex(&Sha256::digest(&bytes)), bytes);
         }
     }
