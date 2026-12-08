@@ -49,7 +49,7 @@ fn name_length(bytes: &[u8], start: usize) -> usize {
 
 /// The first unexpanded variable reference in a value: `$name`, `${name}`, or `%NAME%`.
 ///
-/// Kani: proved through `marker_range` for every byte string up to 4 bytes.
+/// Kani: proved through `marker_range` for every byte string up to 4 bytes, with both ends of the range on character boundaries of every UTF-8 value.
 #[must_use]
 pub fn marker(value: &str) -> Option<Reference> {
     marker_range(value.as_bytes())
@@ -141,6 +141,11 @@ mod proofs {
         found.is_some()
     }
 
+    /// Whether `str::is_char_boundary` accepts `index` in a string of these bytes: an end of the string, or a byte that starts a character.
+    pub fn spec_char_boundary(bytes: &[u8], index: usize) -> bool {
+        index == bytes.len() || bytes.get(index).is_some_and(|byte| byte & 0xC0 != 0x80)
+    }
+
     /// Every byte string, valid UTF-8 or not, meets the specification, and `marker` reads only the bytes of its value.
     #[cfg(kani)]
     #[kani::proof]
@@ -153,6 +158,24 @@ mod proofs {
             kani::cover!(found);
             kani::cover!(!found);
         }
+    }
+
+    /// Every character's first byte starts a character, and only a one-byte character holds an ASCII byte.
+    ///
+    /// In a UTF-8 value, an ASCII byte is then a whole character, and the byte after it starts the next one.
+    /// A reference range starts and ends with ASCII, so `str::get` accepts both of its ends in every UTF-8 value, and `marker` copies the range whole.
+    #[cfg(kani)]
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn every_character_starts_a_boundary_and_holds_ascii_only_alone() {
+        let character: char = kani::any();
+        let mut buffer = [0; 4];
+        let length = character.encode_utf8(&mut buffer).len();
+        assert!(spec_char_boundary(&buffer, 0));
+        let ascii = (0..length).any(|index| buffer.get(index).is_some_and(u8::is_ascii));
+        assert_eq!(ascii, length == 1);
+        kani::cover!(ascii);
+        kani::cover!(length == 4);
     }
 
     /// `marker` copies the reference that the bytes of its value hold, which the byte-level proof places on character boundaries.
@@ -208,6 +231,26 @@ mod tests {
     fn variable_markers_enumerate_a_small_alphabet_through_four_bytes() {
         for bytes in crate::domain::words(b"$%{}a", 4) {
             proofs::spec_marker(core::str::from_utf8(&bytes).unwrap());
+        }
+    }
+
+    #[test]
+    fn character_boundaries_read_from_bytes_as_str_reads_them() {
+        const TOKENS: [&str; 6] = ["$", "%", "a", "é", "界", "😀"];
+        let alphabet: alloc::vec::Vec<u8> = (0..).zip(TOKENS).map(|(index, _)| index).collect();
+        for word in crate::domain::words(&alphabet, 4) {
+            let value: String = word
+                .iter()
+                .filter_map(|&index| TOKENS.get(usize::from(index)).copied())
+                .collect();
+            for index in 0..=value.len() + 1 {
+                assert_eq!(
+                    proofs::spec_char_boundary(value.as_bytes(), index),
+                    value.is_char_boundary(index),
+                    "{value:?} {index}"
+                );
+            }
+            proofs::spec_marker(&value);
         }
     }
 
