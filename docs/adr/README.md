@@ -159,4 +159,5 @@
 | [2026-11-13 Merge after CodeRabbit review limits](merge-after-coderabbit-review-limits.md) | accepted |  |
 | [2026-11-15 Use Alacritty for the Windows terminal](alacritty-for-windows-terminal.md) | accepted |  |
 | [2026-11-16 Bound repository-relative upstream archives](bound-repository-relative-upstream-archives.md) | proposed |  |
+| [2026-12-08 Keep dirty paths selected across local selections](keep-dirty-paths-selected-across-local-selections.md) | proposed |  |
 | [2026-12-08 Run heavy verifiers only on explicit invocation](run-heavy-verifiers-only-on-explicit-invocation.md) | accepted |  |

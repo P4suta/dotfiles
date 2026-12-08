@@ -16,6 +16,13 @@ Initialization creates local Git metadata when needed and supports a branch with
 It creates no remote repository or placeholder commit.
 Issue creation applies the normal issue document checks.
 Selection refuses existing dirty implementation outside open issue scopes registered before those edits.
+An earlier selection of the same open issue and branch also registers a dirty path when the verified local history holds it.
+That history counts only when each earlier revision of the same project links to the next by the SHA-256 digest of its record, down to the first revision.
+A recorded commit source must remain an ancestor of the current head.
+An unborn source counts only until the same or a later revision, a current selection on the branch, or the checkout shows a commit on the branch.
+A branch recreated under the same name after an unrecorded commit still counts as unborn.
+Selection also refuses a replacement that would leave a dirty path outside every open selection, and names the paths to include in `--path`.
+When the new paths already cover such a path, selection also reports the earlier selection that's no longer current.
 Selection uses Git's tracked changes and nonignored untracked paths without reading generated artifact contents.
 If a committed or indexed `.gitignore` is missing, selection names that file and requires its restoration before listing untracked artifacts.
 Local issues can register separate or overlapping scopes.
