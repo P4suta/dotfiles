@@ -533,6 +533,17 @@ fn the_check_command_reports_multiple_selected_gate_failures_in_one_run() -> Res
             "Checking skills.adapters",
         ]
     );
+    // Each stage reports its elapsed time, so a slow gate shows in the output.
+    for stage in stages {
+        let name = stage.trim_start_matches("Checking ");
+        assert!(
+            stdout.lines().any(|line| line
+                .strip_prefix(&format!("Checked {name} in "))
+                .and_then(|rest| rest.strip_suffix(" ms"))
+                .is_some_and(|millis| millis.parse::<u128>().is_ok())),
+            "{name} reports no elapsed time:\n{stdout}"
+        );
+    }
     let stderr = String::from_utf8(output.stderr)?;
     eprint!("{stderr}");
     let (_, summary) = stderr
