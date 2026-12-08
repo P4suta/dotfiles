@@ -2455,7 +2455,7 @@ fn a_local_selection_stops_recovering_unborn_selections_after_the_first_commit()
 }
 
 #[test]
-fn a_local_reselection_keeps_its_place_ahead_of_a_stale_selection() -> Result<()> {
+fn a_local_reselection_behind_a_stale_selection_names_the_stale_source() -> Result<()> {
     let fixture = InitialImportFixture::imported_pair()?;
     let root = fixture.project.path();
     git(root, &["commit", "--quiet", "-m", "feat: preserve source"])?;
@@ -2483,12 +2483,58 @@ fn a_local_reselection_keeps_its_place_ahead_of_a_stale_selection() -> Result<()
     );
     git(root, &["reset", "--quiet", "--hard", first.trim()])?;
     fs::write(root.join("lib.rs"), "pub fn library() { /* repaired */ }\n")?;
+    let before = fs::read(fixture.state()?)?;
     let reselected = fixture.select("1", &["main.rs", "lib.rs"])?;
+    let refusal = String::from_utf8_lossy(&reselected.stderr);
+    assert!(!reselected.status.success());
+    assert!(refusal.contains("an earlier selection of dirty path lib.rs is no longer current"));
+    assert!(refusal.contains("is not an ancestor"), "{refusal}");
+    assert!(!refusal.contains("include them in --path"), "{refusal}");
+    assert_eq!(fs::read(fixture.state()?)?, before);
+    let checked = fixture.command(&["check"])?.output()?;
     assert!(
-        reselected.status.success(),
+        checked.status.success(),
         "{}",
-        String::from_utf8_lossy(&reselected.stderr)
+        String::from_utf8_lossy(&checked.stderr)
     );
+    Ok(())
+}
+
+#[test]
+fn a_rolled_back_reselection_leaves_another_valid_selection_in_force() -> Result<()> {
+    let fixture = InitialImportFixture::imported_pair()?;
+    let root = fixture.project.path();
+    git(root, &["commit", "--quiet", "-m", "feat: preserve source"])?;
+    let first = git(root, &["rev-parse", "HEAD"])?;
+    assert!(fixture.command(&["check"])?.output()?.status.success());
+    let body = fixture.home.path().join("issue.md");
+    assert!(
+        fixture
+            .command(&["create", "--title", "Repair library", "--body-file"])?
+            .arg(&body)
+            .output()?
+            .status
+            .success()
+    );
+    let other = fixture.select("2", &["lib.rs"])?;
+    assert!(
+        other.status.success(),
+        "{}",
+        String::from_utf8_lossy(&other.stderr)
+    );
+    fs::write(root.join("main.rs"), "fn main() { /* later */ }\n")?;
+    git(
+        root,
+        &["commit", "--quiet", "--all", "-m", "feat: move ahead"],
+    )?;
+    let refreshed = fixture.select("1", &["main.rs", "lib.rs"])?;
+    assert!(
+        refreshed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&refreshed.stderr)
+    );
+    git(root, &["reset", "--quiet", "--hard", first.trim()])?;
+    fs::write(root.join("lib.rs"), "pub fn library() { /* repaired */ }\n")?;
     let checked = fixture.command(&["check"])?.output()?;
     assert!(
         checked.status.success(),
