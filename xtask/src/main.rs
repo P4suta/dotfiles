@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use xtask::change_rules::{Gate, Gates};
 use xtask::check_build_dir;
-use xtask::checks::Checks;
+use xtask::checks::{Breadth, Checks};
 use xtask::environment;
 use xtask::skill_proofs::Coverage;
 use xtask::tool::Tool;
@@ -218,7 +218,7 @@ fn cargo(root: &Path, manifest: &Path, args: &[&str]) -> Result<()> {
 }
 
 /// Formats, lints, and tests every crate of the root workspace under its one lint policy.
-fn check_workspace(root: &Path, checks: &mut Checks) {
+fn check_workspace(root: &Path, breadth: Breadth, checks: &mut Checks) {
     let manifest = Path::new("Cargo.toml");
     checks.run("rust.fmt", || {
         cargo(root, manifest, &["fmt", "--all", "--check"])
@@ -245,11 +245,12 @@ fn check_workspace(root: &Path, checks: &mut Checks) {
             &["check", "--locked", "--package", "dotguard", "--bins"],
         )
     });
-    checks.run("rust.tests", || {
+    let (stage, targets) = breadth.tests();
+    checks.run(stage, || {
         cargo(
             root,
             manifest,
-            &["test", "--locked", "--workspace", "--all-targets"],
+            &[&["test", "--locked", "--workspace"], targets].concat(),
         )
     });
 }
@@ -307,8 +308,14 @@ enum IssueContext {
 }
 
 /// Runs the checks of each selected gate.
-/// A change that selects fewer gates skips only the checks it can't affect.
-fn check(root: &Path, gates: Gates, reference: &str, context: IssueContext) -> Result<()> {
+/// A change that selects fewer gates skips only the checks it can't affect, and a fast run skips the slower checks that `breadth` names.
+fn check(
+    root: &Path,
+    gates: Gates,
+    reference: &str,
+    context: IssueContext,
+    breadth: Breadth,
+) -> Result<()> {
     let mut checks = Checks::default();
     checks.run("tools.locks", || xtask::tool_locks::check(root));
     if context == IssueContext::Local {
@@ -349,7 +356,7 @@ fn check(root: &Path, gates: Gates, reference: &str, context: IssueContext) -> R
         checks.run("rust.workflows", || xtask::quality::workflows(root));
         checks.run("rust.lockfiles", || xtask::quality::locked_workspaces(root));
         checks.run("rust.dependencies", || xtask::quality::dependencies(root));
-        check_workspace(root, &mut checks);
+        check_workspace(root, breadth, &mut checks);
         check_package(
             root,
             Path::new("home/dot_agents/skills/github-repository/scripts/repo-settings/Cargo.toml"),
@@ -361,7 +368,7 @@ fn check(root: &Path, gates: Gates, reference: &str, context: IssueContext) -> R
         checks.run("structure", || xtask::structure::check(root));
     }
     if gates.contains(Gate::Profiles) {
-        check_profiles(root, &mut checks);
+        check_profiles(root, breadth, &mut checks);
     }
     checks.finish()?;
     println!("Checked the gates: {gates}");
@@ -406,7 +413,7 @@ fn check_prose(root: &Path, reference: &str, checks: &mut Checks) {
     });
 }
 
-fn check_profiles(root: &Path, checks: &mut Checks) {
+fn check_profiles(root: &Path, breadth: Breadth, checks: &mut Checks) {
     checks.run("profiles.data", || xtask::profiles::source_data(root));
     checks.run("profiles.launchers", || {
         xtask::launchers::generate(root, true)
@@ -420,9 +427,11 @@ fn check_profiles(root: &Path, checks: &mut Checks) {
         ensure!(templates.is_empty(), "{}", templates.join("\n"));
         Ok(())
     });
-    checks.run("profiles.rendering", || {
-        xtask::profiles::check_profiles(root, None)
-    });
+    if breadth.renders_profiles() {
+        checks.run("profiles.rendering", || {
+            xtask::profiles::check_profiles(root, None)
+        });
+    }
     checks.run("profiles.snapshots", || {
         xtask::profile_snapshot::check(root)
     });
@@ -575,6 +584,7 @@ fn run() -> Result<()> {
             scope.resolve(&cli.root)?,
             scope.reference(),
             IssueContext::Local,
+            Breadth::Complete,
         )?,
         Action::Baselines {
             base,
@@ -643,7 +653,15 @@ fn verify_native_run(root: &Path, coverage: Coverage) -> Result<()> {
     xtask::skill_proofs::verify_native_run(
         coverage,
         family,
-        || check(root, Gates::ALL, "HEAD", IssueContext::Origin),
+        || {
+            check(
+                root,
+                Gates::ALL,
+                "HEAD",
+                IssueContext::Origin,
+                coverage.breadth(),
+            )
+        },
         || xtask::skill_proofs::verify(root),
         || benchmarks(root, true),
     )

@@ -121,9 +121,9 @@ The optional catalog checks account for inherited code, as [the change-provenanc
 
 | Command | Runs |
 | --- | --- |
-| `just check` | The gates a change selects: the lint stages, prose, links, and generated files, the shared skills, the core boundary and the structural catalog, the Rust packages, and the profiles. |
-| `just push-check` | Optional native implementation checks without a proof campaign or benchmark. The hosts gate records actual results for explicit native verification. |
-| `just campaign` | The native implementation checks, then the proof campaign on Mac or the fixed CPU measurement budgets on Linux. Only an explicit invocation runs it. |
+| `just check` | The gates a change selects: the lint stages, prose, links, and generated files, the shared skills, the core boundary and the structural catalog, the Rust packages, and the profiles. It runs every test target and renders every profile. With `--base`, it runs only the gates that the commits since that reference affect. |
+| `just push-check` | Optional native implementation checks: every gate of `just check`, with only the unit and binary tests and without profile rendering. No proof campaign or benchmark runs. The hosts gate records actual results for explicit native verification. |
+| `just campaign` | The native checks with every test target and profile rendering, then the proof campaign on Mac or the fixed CPU measurement budgets on Linux. Only an explicit invocation runs it. |
 | `just benchmarks` | The fixed CPU measurement budgets, in the pinned Linux container with `--container`. |
 | `just check-staged` | The pre-commit check: the lint stages over the staged files, then the prose of documents and of the comments `OComment` reads. |
 | `just baselines` | The refusal of a lint baseline under `policy/lint-baselines/` that grew since a base, which the native check runs from its selected base. |

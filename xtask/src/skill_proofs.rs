@@ -55,10 +55,21 @@ fn run_kani_checks(
 /// What one native verification run covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coverage {
-    /// The native checks of `just push-check`, which run no proof campaign or benchmark.
+    /// The fast native checks of `just push-check`, which run no proof campaign or benchmark.
     Push,
     /// The native checks plus the family's proof campaign or fixed measurement budgets, which `just campaign` runs only on request.
     Campaign,
+}
+
+impl Coverage {
+    /// How many of the slower native checks the run includes.
+    #[must_use]
+    pub const fn breadth(self) -> crate::checks::Breadth {
+        match self {
+            Self::Push => crate::checks::Breadth::Fast,
+            Self::Campaign => crate::checks::Breadth::Complete,
+        }
+    }
 }
 
 /// Run native checks, and for a campaign also the family's proof campaign or measurement budgets.
