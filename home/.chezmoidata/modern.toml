@@ -25,7 +25,7 @@ legacy = ["grep", "egrep", "fgrep"]
 preferred = "rg"
 tool = "ripgrep"
 # renovate: datasource=github-releases depName=BurntSushi/ripgrep
-version = "15.2.0"
+version = "16.0.0"
 reason = "It respects ignore files and keeps one regular-expression dialect on every host."
 keep = "A POSIX script that runs before provisioning, or a caller that parses GNU grep's exact output."
 next = "grep"
