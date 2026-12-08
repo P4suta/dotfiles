@@ -52,12 +52,22 @@ fn run_kani_checks(
     subjects()
 }
 
-/// Run native checks and the family's required campaign or measurement budgets.
+/// What one native verification run covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// The native checks of `just push-check`, which run no proof campaign or benchmark.
+    Push,
+    /// The native checks plus the family's proof campaign or fixed measurement budgets, which `just campaign` runs only on request.
+    Campaign,
+}
+
+/// Run native checks, and for a campaign also the family's proof campaign or measurement budgets.
 ///
 /// # Errors
 ///
 /// Returns all failed checks after every selected check finishes.
-pub fn verify_push(
+pub fn verify_native_run(
+    coverage: Coverage,
     family: rules::hosts_rules::Family,
     native: impl FnOnce() -> Result<()>,
     proofs: impl FnOnce() -> Result<()>,
@@ -66,10 +76,12 @@ pub fn verify_push(
     use rules::hosts_rules::{Verification, verification};
     let mut checks = Checks::default();
     checks.run("check", native);
-    match verification(family) {
-        Verification::Native => {}
-        Verification::Proofs => checks.run("proof campaign", proofs),
-        Verification::Benchmarks => checks.run("fixed Linux benchmarks", benchmarks),
+    if coverage == Coverage::Campaign {
+        match verification(family) {
+            Verification::Native => {}
+            Verification::Proofs => checks.run("proof campaign", proofs),
+            Verification::Benchmarks => checks.run("fixed Linux benchmarks", benchmarks),
+        }
     }
     checks.finish()
 }

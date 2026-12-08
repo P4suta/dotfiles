@@ -11,6 +11,7 @@ use xtask::change_rules::{Gate, Gates};
 use xtask::check_build_dir;
 use xtask::checks::Checks;
 use xtask::environment;
+use xtask::skill_proofs::Coverage;
 use xtask::tool::Tool;
 
 #[derive(Parser)]
@@ -108,8 +109,10 @@ enum Action {
         #[command(flatten)]
         scope: xtask::change::Scope,
     },
-    /// Checks the complete candidate, including the proof suite on macOS.
+    /// Checks the candidate without a proof campaign or benchmark, which run only through `campaign`, `proofs`, or `benchmarks`.
     PushCheck,
+    /// Checks the candidate, then runs the proof campaign on macOS or the fixed benchmark budgets on Linux.
+    Campaign,
     /// Print `gates=<names>`: the gates the change set selects, or every gate without a scope.
     Classify {
         #[command(flatten)]
@@ -501,7 +504,8 @@ fn run() -> Result<()> {
         Action::DopplerMigrate(request) => xtask::doppler_migration::run(&request)?,
         Action::DopplerOrganize(request) => xtask::doppler_migration::organization::run(&request)?,
         Action::DopplerSync(request) => xtask::doppler_migration::native_sync::run(&request)?,
-        Action::PushCheck => push_check(&cli.root)?,
+        Action::PushCheck => verify_native_run(&cli.root, Coverage::Push)?,
+        Action::Campaign => verify_native_run(&cli.root, Coverage::Campaign)?,
         Action::CheckSecrets => xtask::quality::secrets(&cli.root)?,
         Action::ToolLocks => xtask::tool_locks::check(&cli.root)?,
         Action::CheckAdapters => xtask::quality::adapters(&cli.root)?,
@@ -628,7 +632,7 @@ fn print_skill_revisions(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn push_check(root: &Path) -> Result<()> {
+fn verify_native_run(root: &Path, coverage: Coverage) -> Result<()> {
     use rules::hosts_rules::Family;
     let family = match std::env::consts::OS {
         "linux" => Family::Linux,
@@ -636,7 +640,8 @@ fn push_check(root: &Path) -> Result<()> {
         "windows" => Family::Windows,
         _ => anyhow::bail!("unsupported native operating system"),
     };
-    xtask::skill_proofs::verify_push(
+    xtask::skill_proofs::verify_native_run(
+        coverage,
         family,
         || check(root, Gates::ALL, "HEAD", IssueContext::Origin),
         || xtask::skill_proofs::verify(root),

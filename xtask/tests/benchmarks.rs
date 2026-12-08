@@ -13,12 +13,16 @@ fn root() -> &'static Path {
 }
 
 #[test]
-fn native_checks_never_omit_their_required_campaign_or_fixed_budget() {
+fn pushes_run_no_campaign_stage_and_campaigns_never_omit_their_proofs_or_fixed_budget() {
     use rules::hosts_rules::Family;
-    for (family, extra) in [
-        (Family::Linux, Some("benchmarks")),
-        (Family::Mac, Some("proofs")),
-        (Family::Windows, None),
+    use xtask::skill_proofs::Coverage;
+    for (coverage, family, extra) in [
+        (Coverage::Push, Family::Linux, None),
+        (Coverage::Push, Family::Mac, None),
+        (Coverage::Push, Family::Windows, None),
+        (Coverage::Campaign, Family::Linux, Some("benchmarks")),
+        (Coverage::Campaign, Family::Mac, Some("proofs")),
+        (Coverage::Campaign, Family::Windows, None),
     ] {
         for (native_failed, extra_failed) in
             [(false, false), (true, false), (false, true), (true, true)]
@@ -34,7 +38,8 @@ fn native_checks_never_omit_their_required_campaign_or_fixed_budget() {
                 anyhow::ensure!(!failed, "{stage} fixture failure");
                 Ok(())
             };
-            let result = xtask::skill_proofs::verify_push(
+            let result = xtask::skill_proofs::verify_native_run(
+                coverage,
                 family,
                 || run("check"),
                 || run("proofs"),
