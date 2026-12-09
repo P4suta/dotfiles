@@ -108,7 +108,7 @@
     {"mode":"0644","path":".agents/skills/github-repository/assets/baseline.json","sha256":"b31ed45d27a0b7f08ef8d68c7e7600bef6e53391e40f1fb7c5f987bde9499f70","type":"file"},
     {"mode":"0755","path":".agents/skills/github-repository/scripts","sha256":null,"type":"dir"},
     {"mode":"0755","path":".agents/skills/github-repository/scripts/repo-settings","sha256":null,"type":"dir"},
-    {"mode":"0644","path":".agents/skills/github-repository/scripts/repo-settings/Cargo.lock","sha256":"7a692b4a0c4ddc6e35bf3c75b33835730d91062e2ecb37b56b89e7e90fab5830","type":"file"},
+    {"mode":"0644","path":".agents/skills/github-repository/scripts/repo-settings/Cargo.lock","sha256":"ac65892419944b3f64de9aa08bf9d5634f9a474bb2d0a5413d0c5df9fe22966a","type":"file"},
     {"mode":"0644","path":".agents/skills/github-repository/scripts/repo-settings/Cargo.toml","sha256":"1fab42eb843b50b1a8890235516bc0b126ec05726fbc203b737cbf241819f1f7","type":"file"},
     {"mode":"0755","path":".agents/skills/github-repository/scripts/repo-settings/src","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/github-repository/scripts/repo-settings/src/lib.rs","sha256":"345afaf1888f4033e494b118b1fd1abe7e2d0ff96714a711d08a9ee94d406d1e","type":"file"},
