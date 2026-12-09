@@ -55,6 +55,7 @@ The checked document command attaches local images without creating a figure bra
 Keep editable source with the published image.
 Provide a concise alternative text and an accompanying explanation of the essential relationships, following the [W3C complex-image guidance](https://www.w3.org/WAI/tutorials/images/complex/).
 
+Export Excalidraw images with `--scale 8 --max-width 8192 --max-height 8192` so they stay sharp when enlarged while no side exceeds 8192 pixels.
 Open the rendered diagram at the size readers see in its destination.
 Check labels, crossings, arrow direction, clipping, reading order, and whether each distinction communicates meaning without color.
 Compare a representative path and the relevant failure or changed path with the source.
