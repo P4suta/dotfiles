@@ -1,7 +1,7 @@
 {
-  "revision": "6b9e0c1233fea51f9ba163f85bfae76ae1ce6b373cf0d81d48b1414fc560dc03",
+  "revision": "251ddc4913c28538c3507198d758412db59872be31f798d3166b363c5b477213",
   "outcome": "implemented",
-  "reason": "The repo-settings helper lockfile moves serde_json to 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650, and every other locked package stays the same. Repository governance code and the skill text are unchanged, and the settings package checks in the push check cover the updated lockfile.",
+  "reason": "The repo-settings helper lockfile moves serde, serde_core, and serde_derive from the yanked 1.0.229 to 1.0.230, and every other locked package stays the same. Repository governance code and the skill text are unchanged, and the settings package checks in the push check cover the updated lockfile.",
   "evidence": [
     "home/dot_agents/skills/github-repository/SKILL.md",
     "home/dot_agents/skills/github-repository/assets/baseline.json",
