@@ -59,7 +59,7 @@ tokei = "15.0.0"
 hyperfine = "2.0.0"
 tealdeer = "v1.9.1"
 "github:ouch-org/ouch" = "0.8.3"
-qsv = "29.0.0"
+qsv = "30.0.0"
 yq = "4.54.3"
 delta = "0.20.1"
 
