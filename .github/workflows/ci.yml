@@ -45,8 +45,8 @@ jobs:
       - uses: jdx/mise-action@fc42bcc7ddbf51124c30f95a877a0c5168a3bfde
         if: github.event_name == 'pull_request' && github.event.pull_request.user.login != github.repository_owner
         with:
-          version: v2026.11.10
-          sha256: b603a4f48563fc379a794d9ea2cf9f709ed276c9141068604cb0c59fa3e674a9
+          version: v2026.12.6
+          sha256: 78c52668fc94bc7e4b82a902f9a192f80296edd7a04990c4ff4da47d174ccdef
           install_args: rust just
           cache: false
       - name: Check tool locks for every host OS
