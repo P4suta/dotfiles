@@ -284,7 +284,7 @@
     {"mode":"0755","path":".agents/skills/verification-tools","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/verification-tools/SKILL.md","sha256":"13ad9665d0adf00e6cf46d31f9126efd9d9260ce5df24acd99356fc2462482ab","type":"file"},
     {"mode":"0755","path":".agents/skills/verification-tools/references","sha256":null,"type":"dir"},
-    {"mode":"0644","path":".agents/skills/verification-tools/references/rust.md","sha256":"f10f4ffe83885dd04e90e1a7508343ffa28198359bf489cdf805d764f88abe9f","type":"file"},
+    {"mode":"0644","path":".agents/skills/verification-tools/references/rust.md","sha256":"27c630e0b781252e8418a0c45c3caf4b3f92711c45ba876b8d619b4df5c68ec5","type":"file"},
     {"mode":"0644","path":".agents/skills/verification-tools/tools.toml","sha256":"6c2d25a9bccd67cccbe3c6ae6559093366e95e37e0c65d442cc305ccabc29604","type":"file"},
     {"mode":"0755","path":".agents/skills/xtask","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/xtask/SKILL.md","sha256":"7cdf522545822063f306321b6f03adab3f441de5e00ad6560db3a49a95dddc23","type":"file"},

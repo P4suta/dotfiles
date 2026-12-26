@@ -1,7 +1,7 @@
 {
-  "revision": "20db28d880889a31b6366a667850a0e6efe365a661fc606bf267b79c4743e294",
+  "revision": "920e1d5802795de1cc51bcfb8fff67f5e42b82cbb922a6edab92d61f72a60913",
   "outcome": "implemented",
-  "reason": "Keep the Rust observation tied to its immutable toolchain pin and preserve the verified conversions.\nBind Docker CLI 29.10.2 and gungraun-runner 0.20.1 to the existing bounded workflow.\nA protected shared advisory cache blocked the hard reset of the updater, so the Rust reference keeps that cache intact and runs the advisory check from a fresh task-owned cache. Review found that cargo-deny reads db-path as the root of its own clones, so the offline route lets cargo-deny fetch the database into that root before the offline check.",
+  "reason": "The Rust verification reference keeps the original commit and line number under the current GitHub login.",
   "evidence": [
     "home/dot_agents/skills/verification-tools/SKILL.md",
     "home/dot_agents/skills/verification-tools/references/rust.md",
