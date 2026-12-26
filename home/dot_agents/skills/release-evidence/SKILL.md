@@ -41,3 +41,7 @@ Check native signatures, notarization, and stapling through `code-signing`, then
 When the public promise covers them, check fresh installation, version reporting, a useful invocation, upgrades, and cleanup.
 Keep SBOMs, checksums, provenance, release notes, and binaries complete before publishing an immutable GitHub draft.
 Verify the published download or registry bytes only after its own authorized publication, and never publish as a verification shortcut.
+
+When the installer tests a package, install the candidate archive with the usual test settings on each supported platform.
+Check that the installer runs every test it selects and accepts the package.
+A failure in a test that CI omits can block installation.
