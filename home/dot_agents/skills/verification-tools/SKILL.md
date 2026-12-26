@@ -35,6 +35,12 @@ Never suppress the boundary or weaken the property to get a passing result.
 Resolve required missing coverage or ask the user for a concrete decision before claiming completion.
 Don't require a separate verification inventory, evidence file, or signed task declaration unless explicitly requested.
 
+Read the check recipes before starting services, reserving hardware, or spending paid capacity.
+For projects with platform dependencies, provide a portable check for shared behavior and name the checks that still need a native runner.
+Compare dependency findings on the base and the proposed revision with the same advisory data.
+Regenerate tracked output when the generator changes and inspect the result.
+When changing compiler versions, compare coverage on the same sources and inspect the lines that changed coverage.
+
 ## Make adoption durable
 
 Wire fast checks into the project command, local hooks, and pull-request CI.

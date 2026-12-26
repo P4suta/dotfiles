@@ -14,6 +14,18 @@ For persistence, inject a failure at the commit boundary or inspect native sysca
 For a stale service result, give each result its own operation or revision identity.
 Tie assertions to observable contracts, not the implementation's wording.
 
+Compare the same workload with and without instrumentation, including child startup, coverage writes, and cleanup.
+Measure cleanup from the event that triggers it.
+Check which lines each mode covers before moving instrumentation out of a process.
+If unrelated programs take longer to start, compare repeated runs with and without the suspected test.
+When the test creates a hard link to a busy executable, compare a private copy under the same load.
+
+For a file notification, check the contents independently of the event.
+A writer can create the file before it writes a complete line.
+On macOS, [FSEvents can combine or drop events](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html).
+Rescan the affected tree when the stream requests a scan.
+If the notification itself is part of the contract, keep the event assertion and compare delivery on the base revision and outside the project.
+
 ## Layer the evidence
 
 Use fast pure specifications for decision rules, faithful adapter contracts for external data, and native integration checks for OS behavior.
