@@ -17,6 +17,13 @@ OrbStack shares the Mac's memory and CPU with the host and with every other agen
 Check running containers and machines with `docker ps` and `orb list` before you start a large build, and follow `resource-coordination` for long proofs, fuzzing, and mutation campaigns.
 A container that fills the disk image fills the Mac's disk, so remove only the images and containers your own work created.
 
+Give each temporary container a unique name before [creation](https://docs.docker.com/reference/cli/docker/container/create/) and capture its ID.
+If the client stops between creation and startup, check whether the container exists.
+For a detached run, read the container's exit code with [`docker wait`](https://docs.docker.com/reference/cli/docker/container/wait/) before cleanup.
+With automatic removal, start waiting while the container still runs.
+A successful client exit alone leaves the workload's result unknown.
+After an interruption, check the exact container ID again and limit cleanup to resources the task created.
+
 Run a local Linux check in an image of the Mac's own architecture first.
 Apple silicon runs amd64 images through [Rosetta](https://docs.orbstack.dev/docker/#intel-x86-emulation), and a system call can answer differently there.
 With OrbStack 2.2.5 on 2026-12-26, `posix_spawnp` reported success for a missing program under Rosetta, and the child ended with status 127.

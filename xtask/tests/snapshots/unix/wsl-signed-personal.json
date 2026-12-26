@@ -265,7 +265,7 @@
     {"mode":"0755","path":".agents/skills/sslcom-esigner","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/sslcom-esigner/SKILL.md","sha256":"7a0338aa49acb4d15751f9931ca10302cf134cb1505adba772fefaa0e4fab420","type":"file"},
     {"mode":"0755","path":".agents/skills/storage-scout","sha256":null,"type":"dir"},
-    {"mode":"0644","path":".agents/skills/storage-scout/SKILL.md","sha256":"600514efa4998852da0a74f463bb44973cddbd8ec16c7515c6d99c9ad7564460","type":"file"},
+    {"mode":"0644","path":".agents/skills/storage-scout/SKILL.md","sha256":"e93e159c0c4a369764b350e8b98a620d4c7b5f1327933409f6f3e54608476508","type":"file"},
     {"mode":"0644","path":".agents/skills/storage-scout/tools.toml","sha256":"ad9955f7581014577859fec9c5fe5b346b431f1b1dc36a43f57a41f706ce2b2d","type":"file"},
     {"mode":"0755","path":".agents/skills/synology-dsm","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/synology-dsm/SKILL.md","sha256":"af1cce1e9e604dfbeaba89c92d034aa4023fb169f7f8483776ffceb4f3fb50e4","type":"file"},

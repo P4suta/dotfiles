@@ -1,7 +1,7 @@
 {
-  "revision": "8656f16b3e11afe71ce90477cd7aeee7a506f54aec4c229364a14205dad815ad",
+  "revision": "398d23e74c3fc59e6bda0d93c37a9846e9b5ba3403283b61dd2381b6865ff39f",
   "outcome": "implemented",
-  "reason": "Tell a defect of the emulation from a defect of the code. Two tests of a project failed in an amd64 container on Apple silicon, because `posix_spawnp` reported success for a missing program under Rosetta. Both passed in the native image of the same Ubuntu release. The skill now asks for the native image first, and for a run there before a change to the code.",
+  "reason": "The client can end before Docker reports the result.\nIdentify the container before startup and read its exit code.",
   "evidence": [
     "crates/dotfiles/src/bounded.rs",
     "home/dot_agents/skills/orbstack/SKILL.md",
