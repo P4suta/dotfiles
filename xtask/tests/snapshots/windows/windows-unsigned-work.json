@@ -168,7 +168,7 @@
     {"mode":"0755","path":".agents/skills/multi-machine/references","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/multi-machine/references/credential-context.md","sha256":"ea645ad8401cc82d744452909f1546602c40710fb0f8f4699ee11fcc13239479","type":"file"},
     {"mode":"0755","path":".agents/skills/mutation-testing","sha256":null,"type":"dir"},
-    {"mode":"0644","path":".agents/skills/mutation-testing/SKILL.md","sha256":"2ab57744e03879a63f9e9aeb50cd14ea6e4ba1a678bae07fd0981300a3a3d36c","type":"file"},
+    {"mode":"0644","path":".agents/skills/mutation-testing/SKILL.md","sha256":"f6b713c0e7ab8c3b372e19e9b8af436222d00c7e3408c51ef5df0cc43c7ee908","type":"file"},
     {"mode":"0755","path":".agents/skills/mutation-testing/references","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/mutation-testing/references/isolate-swift-package-inputs.md","sha256":"7dbf45056fbcad7d5b7e9c9dd74381cf44ebb987a6849ffddd92c23d5aa53ab1","type":"file"},
     {"mode":"0644","path":".agents/skills/mutation-testing/tools.toml","sha256":"f3b0ff9d397c8fbf5fa05883500298e8f3019cd860ac240a2012bbbb6cd65efe","type":"file"},

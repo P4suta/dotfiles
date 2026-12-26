@@ -39,6 +39,9 @@ Never count an unexecuted or failed campaign as evidence.
 Don't build or test the mutated projects in the same checkout during a run, because the build can replace the mutated output and report false survivors.
 Discard a run that overlapped such a build.
 
+If a mutant removes a shared step and stalls the program, run a short test of the step before the end-to-end tests.
+Check that the short test passes on the original code and fails on the mutant before the time limit.
+
 Keep a mutant that fails to compile inconclusive too, as [the outcomes of cargo-mutants](https://mutants.rs/using-results.html#mutant-outcomes) describe it.
 When every mutant of a function fails to compile, plant a defect by hand in each of its rules and require a failing test.
 On 2026-12-26, 203 of the 373 mutants of a Rust project failed to compile, and 21 functions had no other mutant.

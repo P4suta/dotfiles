@@ -1,7 +1,7 @@
 {
-  "revision": "d110b572c3651110cb79a3d0df51e5bb2104dc7f9878cd4d87fc0b2c7cd821a1",
+  "revision": "bf9ce41ff0586748fa90001f6311258726f6141ca74945fc5a65a3ebe114c6f1",
   "outcome": "implemented",
-  "reason": "Name what a passing campaign leaves open. In a Rust project, 203 of 373 mutants failed to compile, 21 functions had no other mutant, and defects planted by hand passed every Rust test in three of those functions. The skill now keeps a mutant that fails to compile inconclusive, asks for a planted defect in such a function, and names the type name by which cargo-mutants recognized a result in that campaign. A checker that tests share now needs a defective subject, because a checker that accepts everything passes every test of a correct one.",
+  "reason": "Removing a shared step made the end-to-end tests run out of time. A short test of the step can expose the missing behavior before the campaign times out.",
   "evidence": [
     "home/dot_agents/skills/mutation-testing/SKILL.md",
     "home/dot_agents/skills/mutation-testing/references/isolate-swift-package-inputs.md",
