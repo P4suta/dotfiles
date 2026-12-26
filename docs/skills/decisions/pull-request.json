@@ -1,7 +1,7 @@
 {
-  "revision": "def094ceeac9782dfa73658f36bc1cca7ae676a6c69244403c3fd63651b2a5a2",
+  "revision": "6dd2704544ac47357d94e9f199578394746b79e1a85dc90542ae0ef61edbc817",
   "outcome": "implemented",
-  "reason": "Explain why each push destination needs read access and how to recover when a comparison fails.\nThe printed retry binds the branch names and commits to the refused push.\nGit locks the active branches during verification and publication.\nTests cover changed heads, competing writers, missing queued branches, and hook diagnostics.",
+  "reason": "The issue and pull request examples now use the current GitHub login.",
   "evidence": [
     "crates/pr-workflow/src/publication.rs",
     "crates/rules/src/restack_rules.rs",

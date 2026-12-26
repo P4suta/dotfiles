@@ -1,7 +1,7 @@
 {
-  "revision": "ada55957062770fd354f1c26fd4597c611444c3c2151c1a427fb620d9d4a1a2a",
+  "revision": "9732dbb0565ea8395f7810a166514803342ba8eeaad2ae833787b188fd581bdb",
   "outcome": "implemented",
-  "reason": "Keep storage inspection and cleanup within the shared owner-side convenience boundary instead of making them project verification requirements.",
+  "reason": "The reference to the storage-scout skill now uses the current GitHub login.",
   "evidence": [
     "home/dot_agents/skills/storage-scout/SKILL.md",
     "home/dot_agents/skills/storage-scout/tools.toml",

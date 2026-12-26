@@ -9,7 +9,7 @@ description: >-
 
 Read the repository's local configuration and resolved shared preset before changing update behavior.
 Keep the common policy in the shared preset and only necessary project differences locally.
-The shared source lives at [P4suta/renovate-config](https://github.com/P4suta/renovate-config), selected with `github>34dipity/renovate-config`.
+The shared source lives at [34dipity/renovate-config](https://github.com/34dipity/renovate-config), selected with `github>34dipity/renovate-config`.
 Before relying on its grouping, schedule, update age, digest pinning, and automerge rules, read its current `default.json` and confirm that the repository extends it.
 Check current options in [Renovate's documentation](https://docs.renovatebot.com/configuration-options/).
 Never copy a whole preset into a repository or guess at an unsupported custom manager.

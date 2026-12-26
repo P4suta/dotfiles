@@ -26,5 +26,5 @@ Both manifest families use their own native generator.
 Heavy proof and mutation campaigns remain at their project-defined stage.
 Publication, signing, and approval keep their separate authorization boundaries.
 
-Earlier acceptance criteria came from [dotfiles-mac issue 36](https://github.com/P4suta/dotfiles-mac/issues/36), [dotfiles-private issue 59](https://github.com/P4suta/dotfiles-private/issues/59), and [dotfiles-win issue 36](https://github.com/P4suta/dotfiles-win/issues/36).
+Earlier acceptance criteria came from [dotfiles-mac issue 36](https://github.com/34dipity/dotfiles-mac/issues/36), [dotfiles-private issue 59](https://github.com/34dipity/dotfiles-private/issues/59), and [dotfiles-win issue 36](https://github.com/34dipity/dotfiles-win/issues/36).
 Current source checks and actual command results determine the short confirmation.

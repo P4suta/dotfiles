@@ -28,7 +28,7 @@ Use observed accessibility identifiers and indexed entries when window titles re
 Verify a visible window and usable controls after preparation.
 
 On 2026-11-14, XCTest omitted minimized windows on macOS 27.0.1 with Xcode 27.0.
-The [hosted regressions](https://github.com/P4suta/gymemo/actions/runs/43600500036) passed for two open windows, two minimized windows, repeated preparation, and relaunch.
+The [hosted regressions](https://github.com/34dipity/gymemo/actions/runs/43600500036) passed for two open windows, two minimized windows, repeated preparation, and relaunch.
 Keep the query observation scoped to the tested SDK.
 Recheck window queries and menu selectors after changing the OS or SDK.
 

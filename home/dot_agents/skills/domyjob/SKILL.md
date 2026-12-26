@@ -11,7 +11,7 @@ metadata:
 
 Keep this owner-side convenience within the boundary in `formal-assurance`.
 
-The project's [domyjob skill](https://github.com/P4suta/domyjob/blob/main/skills/domyjob/SKILL.md#run-work) holds the current command manual.
+The project's [domyjob skill](https://github.com/34dipity/domyjob/blob/main/skills/domyjob/SKILL.md#run-work) holds the current command manual.
 Read its "Run work" section locally before operating another machine, then follow `multi-machine` for synchronization and host boundaries.
 From the source checkout, run `mise x -- cargo run --locked -p domyjob -- COMMAND` or its verified built binary.
 For an installed client, check its version and the relevant `--help`.

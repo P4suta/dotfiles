@@ -1,6 +1,6 @@
 [Unit]
 Description=Remove build waste the moment it appears (storage-scout watch)
-Documentation=https://github.com/P4suta/storage-scout
+Documentation=https://github.com/34dipity/storage-scout
 
 [Service]
 Type=simple

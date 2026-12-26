@@ -11,7 +11,7 @@ metadata:
 
 Use the installed `ocomment` or the target project's pinned command.
 For changes to OComment itself, read that checkout's `AGENTS.md` and run its workspace binary, so the changed version judges its own source.
-The project-owned [OComment skill](https://github.com/P4suta/OComment/blob/main/skills/ocomment/SKILL.md) defines the command procedure, and the local copy takes precedence when the checkout exists.
+The project-owned [OComment skill](https://github.com/34dipity/OComment/blob/main/skills/ocomment/SKILL.md) defines the command procedure, and the local copy takes precedence when the checkout exists.
 Never invent options, weaken `.ocomment.toml`, or bypass a hook to pass.
 
 Apply `concise-source` before adding prose.

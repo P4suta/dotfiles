@@ -1,7 +1,7 @@
 {
-  "revision": "7af005738060cf8f07c69e4a08db93f1e76bf13c54ebba4d3c4330f602085ee8",
+  "revision": "6c67c74c535491fed5c390795db9f36cad8d63b76ae659dcd9c20fb057db73cd",
   "outcome": "implemented",
-  "reason": "Keep remote execution a personal convenience and diagnose its credential context before requesting authentication changes.\nRemove retired messaging integration and retain the supported remote command procedure.",
+  "reason": "The link to the run instructions now uses the current GitHub login for domyjob.",
   "evidence": [
     "home/dot_agents/skills/domyjob/SKILL.md",
     "home/dot_agents/skills/domyjob/tools.toml",
