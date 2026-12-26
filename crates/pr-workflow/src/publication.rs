@@ -1,8 +1,6 @@
 //! Whether the remote holds the heads of a restacked stack, and the retry of a push that failed.
 
-use super::{
-    Lease, Target, commit_of, gh_stack, git_output, require, require_checkout, stack_tool,
-};
+use super::{Lease, Target, commit_of, git_output, require, require_checkout, stack_tool};
 use anyhow::{Context, Result, ensure};
 use platform::issue_context::{checkout, is_ancestor};
 use platform::refusal::{Refusal, command};
@@ -261,17 +259,18 @@ fn push_one(target: &Target, lease: &Lease, url: &str) -> Result<()> {
         .env(super::STACK_TOKEN, &lease.token)
         .args(["push", "--remote", "origin"])
         .output()?;
-    if !output.status.success() {
-        for stream in [output.stderr, output.stdout] {
-            for line in String::from_utf8_lossy(&stream).lines() {
-                let message = line.replace(url, "<origin>");
-                if !message.contains("://") && !message.contains('@') {
-                    eprintln!("gh-stack: {message}");
-                }
+    for stream in [output.stderr, output.stdout] {
+        for line in String::from_utf8_lossy(&stream).lines() {
+            let message = line.replace(url, "<origin>");
+            if !message.contains("://") && !message.contains('@') {
+                eprintln!("gh-stack: {message}");
             }
         }
-        anyhow::bail!("gh-stack push failed for a push destination");
     }
+    ensure!(
+        output.status.success(),
+        "gh-stack push failed for a push destination"
+    );
     Ok(())
 }
 
@@ -339,13 +338,9 @@ fn push_locked(
     let pending = refuse(target, members, &urls, drops_foreign_commits)?;
     let sync = ["pr-workflow", "stack", "sync", "--repo", &target.repo];
     require_none(&unstacked, UNSTACKED, command(&sync))?;
-    let pushed = if urls.lines().count() == 1 && !pending.is_empty() {
-        gh_stack(target, Some(lease), &["push", "--remote", "origin"])
-    } else {
-        pending
-            .iter()
-            .try_for_each(|url| push_one(target, lease, url))
-    };
+    let pushed = pending
+        .iter()
+        .try_for_each(|url| push_one(target, lease, url));
     require_published(target)?;
     pushed
 }

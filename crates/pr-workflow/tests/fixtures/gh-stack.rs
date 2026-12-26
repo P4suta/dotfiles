@@ -141,10 +141,15 @@ fn fetch() -> Result<(), Failure> {
     if std::env::var_os("GH_STACK_FIXTURE_SKIP_FETCH").is_some() {
         return Ok(());
     }
-    let remote = git(&["remote", "get-url", "--push", "origin"])?;
+    let remote = git(&["remote", "get-url", "origin"])?;
+    let remote = if std::path::Path::new(&remote).is_absolute() {
+        remote.as_str()
+    } else {
+        "../origin.git"
+    };
     for branch in active() {
         let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-        run(&["fetch", "--quiet", &remote, &refspec])?;
+        run(&["fetch", "--quiet", remote, &refspec])?;
     }
     Ok(())
 }

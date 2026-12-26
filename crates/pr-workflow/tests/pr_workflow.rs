@@ -10241,6 +10241,47 @@ fn stack_push_reports_the_hook_failure_without_exposing_the_destination() -> Res
 }
 
 #[test]
+fn stack_push_takes_its_lease_from_the_only_push_destination() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let mirror = mirror_of(scope, &stack.checkout)?;
+    let url = mirror.to_str().context("mirror path")?;
+    scoped_git(
+        &stack.checkout,
+        scope,
+        &["config", "--replace-all", "remote.origin.pushurl", url],
+    );
+    let prior = remote_head(scope, "prior-topic");
+    scoped_git(
+        &scope.join("origin.git"),
+        scope,
+        &["update-ref", "refs/heads/topic", &prior],
+    );
+    let hook = refuse_pushes(&stack.checkout)?;
+    fs::write(&hook, "#!/bin/sh\necho \"blocked at $2\" >&2\nexit 1\n")?;
+    let blocked = stack.push()?;
+    assert!(!blocked.status.success());
+    fs::remove_file(hook)?;
+    let retry = stack.push()?;
+    assert_eq!(
+        retry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let message = String::from_utf8_lossy(&blocked.stderr);
+    assert!(message.contains("blocked at"));
+    assert!(!message.contains(url));
+    for (branch, head) in &stack.heads {
+        assert_eq!(scoped_git(&mirror, scope, &["rev-parse", branch]), *head);
+    }
+    assert_eq!(remote_head(scope, "topic"), prior);
+    let remote = ["remote", "get-url", "--push", "origin"];
+    assert_eq!(scoped_git(&stack.checkout, scope, &remote), url);
+    Ok(())
+}
+
+#[test]
 fn stack_push_retries_the_destinations_that_lack_the_restack() -> Result<()> {
     let stack = unpublished_restack()?;
     let scope = stack.fixture.directory.path();
