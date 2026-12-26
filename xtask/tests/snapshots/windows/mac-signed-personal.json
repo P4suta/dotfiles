@@ -44,7 +44,7 @@
     {"mode":"0755","path":".agents/skills/coderabbit-review","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/coderabbit-review/SKILL.md","sha256":"4f7cae5482bf9189e1d0bdeaaa8ff84bb661efe9a0ef720b8bb46339d23d44a5","type":"file"},
     {"mode":"0755","path":".agents/skills/coderabbit-review/references","sha256":null,"type":"dir"},
-    {"mode":"0644","path":".agents/skills/coderabbit-review/references/pr-evidence.md","sha256":"3ec7d1bf1e63d9cba8b41c15996fce9298289d3c52d04b07965d892d47f50dc9","type":"file"},
+    {"mode":"0644","path":".agents/skills/coderabbit-review/references/pr-evidence.md","sha256":"414ccbcae4d9d52a7201e3d543ab19b7bae7447801f8226480ee8d484368c8f1","type":"file"},
     {"mode":"0644","path":".agents/skills/coderabbit/SKILL.md","sha256":"a46c5c2e6f116cb44756bf83f0d7cfda6287ae8fab526afdf16d325e2913b33e","type":"file"},
     {"mode":"0755","path":".agents/skills/coderabbit/references","sha256":null,"type":"dir"},
     {"mode":"0644","path":".agents/skills/coderabbit/references/docs.md","sha256":"523a39ca6ca787c75a37fb74556ea1ffb7e3558e61b25fcd44143970f32761cd","type":"file"},

@@ -69,8 +69,11 @@ Repair the helper or use the user's explicitly authorized merge route without ma
 ## Updating a reviewed PR
 
 Before merging, compare the live PR description with the reviewed text.
-If a generated summary blocks the document check, preserve human edits and remove only the generated text with `pr-workflow edit`.
-Read the description again and repeat the check.
+If a generated summary blocks the document check, identify the affected section and leave the description intact.
+Keep the review check read-only.
+`pr-workflow edit` calls [`gh pr edit`](https://cli.github.com/manual/gh_pr_edit) to replace the full title and body.
+A replacement can overwrite a concurrent edit.
+The [PR update endpoint](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request) offers no [conditional write](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api) for a description.
 
 If the installed `push.ready` guard refuses an update, follow its Draft cycle with `gh pr ready NUMBER --repo OWNER/REPO --undo`.
 Push the verified update, wait for its required checks, and use `pr-workflow ready` to start its automatic review.

@@ -1,7 +1,7 @@
 {
-  "revision": "9cb69fa0f01990fcb3f59c99411fc7df2efadfbebd95c993d8a0a23db6a0fe36",
+  "revision": "0ecb1ac7ac83ee7376906250006b24506d333324b27f97a0cc5a2c10007e75c6",
   "outcome": "implemented",
-  "reason": "A later approval can hide a finding in an earlier review of the same commit.\nCheck all review bodies and preserve human edits when removing a generated summary.",
+  "reason": "A description can change between review and publication.\nReport generated text without replacing the live description and inspect every review body on the current commit.",
   "evidence": [
     "docs/adr/merge-after-coderabbit-review-limits.md",
     "docs/adr/honor-explicit-merges-during-optional-review-pauses.md",
