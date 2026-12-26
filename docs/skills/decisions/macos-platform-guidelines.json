@@ -1,7 +1,7 @@
 {
-  "revision": "22d3265ef143312712c7704c326089543bbf0cd4df152635a419dc72035b2fb9",
+  "revision": "7edfcb433b1a97ca74f72e08ab9b612fba6da8159b56dac535be68bd35c0e94a",
   "outcome": "implemented",
-  "reason": "Desktop guidance scopes Window menu restoration to available entries and keeps unsupported preparation as missing coverage alongside the tested restoration regressions. The desktop reference now covers licensed letterforms, native icon appearances, renderer discovery, and packaged-asset checks, and it distinguishes compiler failures from artwork validity.",
+  "reason": "The verification reference now links to the original gymemo workflow run under the current GitHub login.",
   "evidence": [
     "home/dot_agents/skills/macos-platform-guidelines/SKILL.md",
     "home/dot_agents/skills/macos-platform-guidelines/references/desktop-interaction.md",
