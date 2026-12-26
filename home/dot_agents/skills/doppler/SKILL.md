@@ -28,6 +28,12 @@ Use [credential lifecycle](references/credential-lifecycle.md) when organizing p
 
 ## Find the existing setup
 
+Before diagnosing a missing token, check that the hook can start the Doppler CLI.
+From the same directory and environment, compare `mise which doppler` and `mise x -- doppler --version` with the working shell.
+Check for [locked mode](https://mise.jdx.dev/configuration/settings.html#locked) when a user tool has no entry in the project lockfile.
+Keep required locks in place and scope optional build settings to the build.
+Inspect the executable and its version without printing credentials.
+
 Read the repository's Doppler configuration and secret-consuming workflows before changing access.
 Identify the project, config, required secret names, and approval boundaries.
 Use `mise x -- doppler` when mise manages the CLI.

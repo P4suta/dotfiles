@@ -1,7 +1,7 @@
 {
-  "revision": "ff36018a199fa53a4977d1d9552c45a8d6f1ebd890d2c9662253ba693322b562",
+  "revision": "2af5c3bd467abb4bfe4452686ad77daeba05b9a937a3c89dda4e90aebe528926",
   "outcome": "implemented",
-  "reason": "Bind the skill to mise 2026.12.7, whose release binaries carry GitHub attestations.\nThe release removes the ubi backend and deprecated directive forms, and no managed configuration uses either.\nThe existing lockfile keeps its format revision, and the existing workflow still owns trust, version selection, and native rollout.",
+  "reason": "A shim can resolve even when a recipe selects the wrong version.\nCompare executable paths and versions in the actual command.",
   "evidence": [
     "home/dot_agents/skills/mise/SKILL.md",
     "home/dot_agents/skills/mise/tools.toml",
