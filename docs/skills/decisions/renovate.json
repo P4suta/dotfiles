@@ -1,7 +1,7 @@
 {
-  "revision": "5fa6da32561343db520228917d78d3be6381b34be152e49070e3b4964bdf5bc1",
+  "revision": "f10a631013e70e056ab894b24634560b8920e3a34d2da6c36297ebd2f90b8b0d",
   "outcome": "implemented",
-  "reason": "Select the shared preset through the login that GitHub reports for the account, as `.github/renovate.json5` does.\nKeep the link to the preset repository and every other instruction as they stand.",
+  "reason": "The Renovate configuration link now names the shared repository under the current GitHub login.",
   "evidence": [
     ".github/renovate.json5",
     "home/dot_agents/skills/renovate/SKILL.md"
