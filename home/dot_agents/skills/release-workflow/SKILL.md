@@ -27,6 +27,15 @@ Let an operator request extra targets while keeping required checks mandatory.
 Keep unrelated release units independently deployable, and preserve compatibility with consumers that haven't upgraded.
 Use an explicit migration plan when an incompatible change requires ordered operations.
 
+Check the exact candidate revision and working tree before and after verification.
+Use `git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all` to check the tree without relying on [Git's file watcher](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor).
+Keep generated output outside the source tree or compare it with its expected contents.
+A skipped credential check leaves any stage that requires it unverified.
+
+When consumers resolve dependencies at install time, test the candidate archive with the versions a fresh installation selects.
+Keep the locked build as a separate check.
+Repeat the installation check on the publication platform before publishing, without exposing publication credentials to the installer.
+
 Use version-proposal tools for artifacts that need versioned releases and changelogs.
 Include shared generators and root build inputs when determining each artifact's version changes.
 For preparation without publication, maintain an explicit preparation baseline and reconcile merged proposals without claiming a tag or release exists.

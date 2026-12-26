@@ -1,7 +1,7 @@
 {
-  "revision": "761fdb2526a5f92a96b4a8ea337237e0d98e16093d2764f0b94e5e69ad710db4",
+  "revision": "2761aff5209c2abe389a29d0ba331a9f29be71cb6587e0a9f5e81164121c8ea1",
   "outcome": "implemented",
-  "reason": "Name the short check of a release gate that a change needs before its merge. A gate of about three hours ended after 2 h 12 min on a table of exceptions that one of its checks refutes alone in 90 seconds, and the corrected candidate needed the whole gate again. The condition names a sole reader and a run of minutes, so a full mutation campaign stays at the gate.",
+  "reason": "Warm cache timings can hide a timeout on a fresh runner.\nUse completed test results to locate interrupted work.",
   "evidence": [
     "docs/adr/honor-explicit-merges-during-optional-review-pauses.md",
     "home/dot_agents/skills/ci-budget/SKILL.md",

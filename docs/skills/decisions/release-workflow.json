@@ -1,7 +1,7 @@
 {
-  "revision": "8b001fb126d676686356b03a0ff785ba01add1d9ce3143bff2148e20864231f3",
+  "revision": "2fbeea3c0f1279dcdc1546f7e0aab7294e0465f2ce2b543f8f10ef5e78fa9b8a",
   "outcome": "implemented",
-  "reason": "Add a reference for a project that publishes from the merge of its version proposal. An audit of an unreleased package found two defects between the merge and the upload, although every rehearsal had passed. The environment refuses the run of a merged pull request, and the called workflow would receive no credential.",
+  "reason": "The installed archive can resolve different dependencies from the locked build.\nCheck both paths and verify the candidate tree without a file watcher.",
   "evidence": [
     "home/dot_agents/skills/release-workflow/SKILL.md",
     "home/dot_agents/skills/release-workflow/references/independent-delivery.md",
