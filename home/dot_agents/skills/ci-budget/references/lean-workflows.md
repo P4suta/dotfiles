@@ -15,6 +15,12 @@ A hosted run that checks nothing never gates a merge, because an automatic merge
 - Upload an artifact only when a person downloads it, and keep it seven days at most.
 - Pin actions by commit SHA and let Renovate move them.
 
+Set time limits from successful runs on the intended runner with an empty cache.
+Check [cache access for the triggering ref](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache) before relying on a warm run.
+Compare the slowest measured step with its limit when dependencies, coverage, or parallelism change.
+After a timeout, count completed cases and identify the last confirmed result.
+A test name at the end of a parallel log can belong to a case still waiting for a worker.
+
 ## The release gate
 
 Heavy checks gate a release, never a commit, push, pull request, ready transition, or merge.

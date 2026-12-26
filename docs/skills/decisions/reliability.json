@@ -1,7 +1,7 @@
 {
-  "revision": "0934fe078d94b9f258f4b3b11ef8d685656a09a5172189657e403c824008edc0",
+  "revision": "96e2a9468fb3f5dc51374e2d5fa28f7422ba3f124ed98bba373957d9ce52e5e4",
   "outcome": "implemented",
-  "reason": "A framework gave parallel test processes the same seed, so they chose the same temporary filename. A directory per worker keeps one process from removing the file of another without giving up a reproducible seed.",
+  "reason": "A slow child or a late file event can make a correct run miss its deadline.\nCompare equivalent workloads and verify the data and the signal independently.",
   "evidence": [
     "home/dot_agents/skills/reliability/SKILL.md",
     "home/dot_agents/skills/reliability/references/time-and-randomness.md",
