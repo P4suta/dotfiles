@@ -98,6 +98,9 @@ fn sync() -> Result<(), Failure> {
         eprintln!("Push failed: {error}");
     }
     eprintln!("Stack synced");
+    if let Ok(branch) = std::env::var("GH_STACK_FIXTURE_SWITCH_AFTER_SYNC") {
+        git(&["switch", "--quiet", &branch])?;
+    }
     Ok(())
 }
 
@@ -119,9 +122,15 @@ fn push() -> Result<(), Failure> {
 
 /// Prints the members like `gh-stack view --json`, which marks a member whose parent holds commits that it lacks.
 fn view() -> Result<(), Failure> {
+    let current = git(&["symbolic-ref", "--short", "HEAD"])?;
+    let selected = if current == "other" {
+        vec![(current.clone(), "open".to_owned())]
+    } else {
+        members()
+    };
     let mut parent = "main".to_owned();
     let mut branches = Vec::new();
-    for (branch, state) in members() {
+    for (branch, state) in selected {
         let (merged, queued) = (state == "merged", state == "queued");
         let stacked = run(&["merge-base", "--is-ancestor", &parent, &branch])?;
         let stale = !merged && stacked.status.code() == Some(1);
@@ -132,7 +141,10 @@ fn view() -> Result<(), Failure> {
             parent = branch;
         }
     }
-    println!(r#"{{"trunk":"main","branches":[{}]}}"#, branches.join(","));
+    println!(
+        r#"{{"trunk":"main","currentBranch":"{current}","branches":[{}]}}"#,
+        branches.join(",")
+    );
     Ok(())
 }
 

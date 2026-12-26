@@ -10205,6 +10205,30 @@ fn mirror_of(scope: &std::path::Path, checkout: &std::path::Path) -> Result<Path
 }
 
 #[test]
+fn stack_sync_never_accepts_the_publication_of_a_different_stack() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let scope = fixture.directory.path();
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    scoped_git(&checkout, scope, &["branch", "other"]);
+    scoped_git(&checkout, scope, &["push", "-q", "origin", "other"]);
+    let original = remote_head(scope, "topic");
+    let heads = rebased_heads(&checkout, scope)?;
+    refuse_pushes(&checkout)?;
+    let output = fixture
+        .stack_command(&checkout, &lease, &["sync"])?
+        .env("GH_STACK_FIXTURE_REWRITE", rewrites(&heads))
+        .env("GH_STACK_FIXTURE_SWITCH_AFTER_SYNC", "other")
+        .output()?;
+    assert_eq!(remote_head(scope, "topic"), original);
+    assert!(!output.status.success());
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("checkout changed"), "{message}");
+    assert!(!message.contains("stack push"));
+    assert!(!lease.exists());
+    Ok(())
+}
+
+#[test]
 fn stack_sync_accepts_different_descendants_at_each_push_destination() -> Result<()> {
     let fixture = Fixture::new(BODY)?;
     let scope = fixture.directory.path();

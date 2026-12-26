@@ -18,6 +18,8 @@ const FOREIGN: &str = "a push would drop commits that the local branch never hel
 /// The stack of the checked-out branch from the bottom, as `gh-stack view --json` prints it.
 #[derive(Deserialize)]
 struct Stack {
+    #[serde(rename = "currentBranch")]
+    current_branch: String,
     branches: Vec<Member>,
 }
 
@@ -33,7 +35,7 @@ struct Member {
     needs_rebase: bool,
 }
 
-fn active_members(target: &Target) -> Result<Vec<Member>> {
+fn active_members(target: &Target, selected: Option<&str>) -> Result<Vec<Member>> {
     let output = stack_tool(target)?.args(["view", "--json"]).output()?;
     ensure!(
         output.status.success(),
@@ -43,6 +45,10 @@ fn active_members(target: &Target) -> Result<Vec<Member>> {
     );
     let stack: Stack =
         serde_json::from_slice(&output.stdout).context("read the stack that gh-stack prints")?;
+    ensure!(
+        selected.is_none_or(|branch| branch == stack.current_branch),
+        "the checkout changed during the restack; inspect the original stack before retrying"
+    );
     let mut members = stack.branches;
     members.retain(|member| !member.is_merged);
     if let Some(bottom) = members.first_mut() {
@@ -216,10 +222,25 @@ fn refuse(
     Ok(pending)
 }
 
-/// Refuses a stack whose remote lacks the head of an active member.
-/// gh-stack reports a refused push of its `sync` as a warning and still exits 0.
-pub(super) fn require_published(target: &Target) -> Result<()> {
-    refuse(target, &active_members(target)?, &push_urls()?, unpublished).map(drop)
+pub(super) struct Restacked {
+    _lease: Lease,
+    members: Vec<Member>,
+    urls: String,
+}
+
+impl Restacked {
+    pub(super) fn capture(target: &Target, lease: Lease, branch: &str) -> Result<Self> {
+        Ok(Self {
+            _lease: lease,
+            members: active_members(target, Some(branch))?,
+            urls: push_urls()?,
+        })
+    }
+
+    /// gh-stack reports a refused push of its `sync` as a warning and still exits 0.
+    pub(super) fn require_published(self, target: &Target) -> Result<()> {
+        refuse(target, &self.members, &self.urls, unpublished).map(drop)
+    }
 }
 
 /// Give gh-stack one origin for both its fetch and its leased push.
@@ -281,7 +302,7 @@ fn push_one(target: &Target, lease: &Lease, url: &str) -> Result<()> {
 pub(super) fn push(target: &Target, expected: &[String]) -> Result<()> {
     require_checkout(target)?;
     let lease = Lease::acquire()?;
-    let members = active_members(target)?;
+    let members = active_members(target, None)?;
     ensure!(
         expected.is_empty() || expected == expected_heads(&members),
         "the stack heads changed since the refused push; inspect the current stack before publishing it"
@@ -329,7 +350,7 @@ fn push_locked(
         );
     }
     ensure!(
-        members == active_members(target)?,
+        members == active_members(target, None)?,
         "the stack changed before Git locked its branches"
     );
     let lagging = |member: &Member| member.needs_rebase.then(|| member.name.clone());
@@ -341,7 +362,7 @@ fn push_locked(
     let pushed = pending
         .iter()
         .try_for_each(|url| push_one(target, lease, url));
-    require_published(target)?;
+    refuse(target, members, &urls, unpublished)?;
     pushed
 }
 

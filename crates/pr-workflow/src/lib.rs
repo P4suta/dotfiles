@@ -3168,7 +3168,7 @@ fn prune_merged(target: &Target, dry_run: bool) -> Result<()> {
 }
 
 /// Runs a leased `restack` and carries the issue context of each local stack branch whose own change it kept.
-fn restack(target: &Target, restack: impl FnOnce() -> Result<()>) -> Result<()> {
+fn restack<T>(target: &Target, restack: impl FnOnce() -> Result<T>) -> Result<T> {
     require_checkout(target)?;
     let root = platform::issue_context::checkout(&std::env::current_dir()?)?;
     let contexts = context::local_contexts(&root)?;
@@ -3181,25 +3181,28 @@ fn restack(target: &Target, restack: impl FnOnce() -> Result<()>) -> Result<()> 
         .default_branch
         .context("the repository reports no default branch")?;
     let restacking = context::before_restack(&root, contexts, &open_prs(target)?, &trunk)?;
-    restack()?;
-    context::after_restack(&github, &root, &target.repo, &trunk, restacking)
+    let result = restack()?;
+    context::after_restack(&github, &root, &target.repo, &trunk, restacking)?;
+    Ok(result)
 }
 
 /// Restacks the checked-out stack under the lease, pushing it with explicit leases.
 fn sync_stack(target: &Target) -> Result<()> {
     require_checkout(target)?;
     let branch = git_output(&["symbolic-ref", "--quiet", "--short", "HEAD"])?;
-    sync_stack_at(target, branch.trim())
+    let branch = branch.trim();
+    restack(target, || sync_stack_at(target, branch, branch))?.require_published(target)
 }
 
 /// Restacks the stack that `selector` names: a pull request address, a stack number, or a branch.
 /// Checking it out adopts the stack that GitHub records while this clone still lacks tracking for it.
 /// The web address of a pull request names one stack even on a trunk that more than one local stack shares, and a bare number could name a stack first.
-fn sync_stack_at(target: &Target, selector: &str) -> Result<()> {
+fn sync_stack_at(target: &Target, selector: &str, branch: &str) -> Result<publication::Restacked> {
     require_checkout(target)?;
     let lease = Lease::acquire()?;
     gh_stack(target, Some(&lease), &["checkout", selector])?;
-    gh_stack(target, Some(&lease), &["sync"])
+    gh_stack(target, Some(&lease), &["sync"])?;
+    publication::Restacked::capture(target, lease, branch)
 }
 
 /// Merges the stack up to `top` once every PR in it can merge.
@@ -3326,8 +3329,9 @@ fn merge_stack(
                     return Err(stop_refusal(target, *pr, *stop, true, view).into());
                 }
             }
-            sync_stack_at(target, &format!("{GITHUB}/{}/pull/{top}", target.repo))?;
-            publication::require_published(target).inspect_err(|_| {
+            let selector = format!("{GITHUB}/{}/pull/{top}", target.repo);
+            let restacked = sync_stack_at(target, &selector, &top_head)?;
+            restacked.require_published(target).inspect_err(|_| {
                 let result =
                     carry_unpublished(github, target, &trunk, &open, observed, &assessments);
                 if let Err(error) = result {
@@ -3674,8 +3678,7 @@ fn stack(action: StackAction, rerun: &str) -> Result<()> {
         } => create_stacked(document, &head, &base, rerun)?,
         StackAction::Sync { target } => {
             target.conventional_required()?;
-            restack(&target, || sync_stack(&target))?;
-            publication::require_published(&target)?;
+            sync_stack(&target)?;
         }
         StackAction::Push { target, expected } => {
             target.conventional_required()?;
@@ -3704,8 +3707,7 @@ fn stack(action: StackAction, rerun: &str) -> Result<()> {
             } else {
                 restack(&target, rebase)?;
                 publication::push(&target, &[])?;
-                restack(&target, || sync_stack(&target))?;
-                publication::require_published(&target)?;
+                sync_stack(&target)?;
             }
         }
         StackAction::Merge {
