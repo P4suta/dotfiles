@@ -31,6 +31,13 @@ Verify downloaded bytes with [GitHub's attestation verification](https://docs.gi
 Provenance establishes origin and build claims, not correct or vulnerability-free source.
 An SBOM attestation binds an inventory to a subject without proving the inventory accurate.
 
+For a release that predates a rename, read the numeric repository ID from the live repository.
+Download each attestation through the current repository and verify the [local bundle](https://cli.github.com/manual/gh_attestation_verify#loading-artifacts-and-attestations) with the name recorded at signing.
+Pin the expected source commit with `--source-digest` and the signer with `--signer-workflow`.
+For each artifact and predicate, check the expected number of results from `gh attestation verify --format json`.
+Reject empty or incomplete results and any result whose verified source repository ID is missing or differs from the expected ID.
+Apply the same checks to scheduled verification of previous releases.
+
 Signing and packaging can change bytes after the original build.
 Keep the original provenance, bind the transformation's inputs and outputs, and attest the final distribution where supported.
 Never attribute an old artifact to newer source because a later job finalized it.
