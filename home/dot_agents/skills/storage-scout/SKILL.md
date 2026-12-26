@@ -22,4 +22,12 @@ Plan with the tool's dry runs, and apply only the candidates and roots the user 
 Never replace a refused operation with a recursive deletion, age threshold, forced tier, or unlocked file rewrite.
 The tool's ownership, lock, identity, and byte-equality checks decide reaping, pruning, and sharing.
 Distinguish a refusal or warning from an execution error.
+
+Report logical size, allocated size, and estimated reclaimable space as distinct measurements.
+Check free space on the affected volume before and after cleanup.
+Concurrent writes can change the observed difference.
+On macOS, check whether the installed build [detects writes that restore the original bytes](https://github.com/34dipity/storage-scout/pull/40).
+Treat the first write as the end of a checkout release even when an earlier build misses the change.
+After removing one artifact, check eligibility again before acting on any other authorized artifact.
+
 For another machine, first load `multi-machine` and its `domyjob` execution procedure.

@@ -1,7 +1,7 @@
 {
-  "revision": "1e019233ca39c6e5a39c2cb3d01ec45280e6b705d947422537aed16a6bbe911b",
+  "revision": "b660170e95249bf9306c4b97076c99929e55f86bc1f4bd7959a566356cd8276e",
   "outcome": "implemented",
-  "reason": "New consumers use a Service Token limited to one config unless another authentication method is already selected, with provider identifiers and credentials managed together in Doppler. OIDC needs an explicit choice by the user. Keep provider key scope and lifetime distinct from protected credential delivery.",
+  "reason": "A lockfile error can prevent the credential helper from starting.\nCheck executable resolution before diagnosing authentication.",
   "evidence": [
     "home/dot_agents/skills/doppler/SKILL.md",
     "home/dot_agents/skills/doppler/references/github-actions.md",

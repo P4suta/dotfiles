@@ -19,6 +19,11 @@ A major selector or `stable` moves, so it never counts as an exact pin.
 Inspect precedence, environment variants, tool backends, and active lockfiles when the resolved version differs from the expected one.
 See the [official documentation](https://mise.jdx.dev/).
 
+Compare `command -v TOOL` and `mise which TOOL` with the executable and version inside the failing recipe.
+A shell can resolve a shim even when the active configuration supplies no version.
+Check the effective search path inside [`mise exec`](https://mise.jdx.dev/cli/exec.html) before changing global settings.
+If a wrapper must intercept a command, verify which executable runs inside the wrapper as well.
+
 Keep development and CI on the same declared toolchain, and invoke tasks without interactive shell activation.
 Pin mise and its CI action where reproducibility requires it, and follow the repository's SHA-pinning policy.
 Match each checksum to the downloaded asset.
