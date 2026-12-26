@@ -1,7 +1,7 @@
 {
-  "revision": "ca957dbe8348109b5500cc16011cbceada90e6fb1f638ef7198ca64ad789e4ce",
+  "revision": "bd239f3325318569882b03b93c4dbc5a91713610c3d1d0565a81837caa1c0057",
   "outcome": "implemented",
-  "reason": "A release check ran only a subset of the tests that could block installation on Windows. Installing the candidate archive with the usual test settings covers the tests the installer selects on each supported platform.",
+  "reason": "A release can name the account that signed it before a rename.\nVerify the source commit, signer, and numeric repository ID for every expected result.",
   "evidence": [
     "home/dot_agents/skills/release-evidence/SKILL.md"
   ],

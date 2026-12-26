@@ -41,6 +41,12 @@ Fetch [commit statuses](https://docs.github.com/en/rest/commits/statuses) and [C
 Check the CodeRabbit app identity and completed successful review output instead of relying on the check's name or conclusion alone.
 Accept an empty current-head `APPROVED` review after verifying its submission time and successful completion.
 An approval alone, a skipped review, `Review rate limited`, a superseded run, or missing commit evidence establishes no fresh completed review.
+Read the body of every review on the current head, including reviews before an empty approval.
+A design concern can appear only in a review body and have no discussion thread.
+Resolve supported findings even after approval and closure of every thread.
+A replacement PR on the same commit can inherit a successful status from the previous PR.
+Check which PR the review covered and whether the status description reports a usage limit.
+
 Review completion and user-authorized merge admission are separate decisions.
 Use `pull-request` for merge commands when the user explicitly chooses to merge without optional review, including the standing current-head PR quota exception.
 Read the head again before acting when the branch moves.
@@ -61,6 +67,13 @@ Distinguish a helper's unsupported representation from missing service analysis.
 Repair the helper or use the user's explicitly authorized merge route without manufacturing a legacy status or changing repository protections.
 
 ## Updating a reviewed PR
+
+Before merging, compare the live PR description with the reviewed text.
+If a generated summary blocks the document check, identify the affected section and leave the description intact.
+Keep the review check read-only.
+`pr-workflow edit` calls [`gh pr edit`](https://cli.github.com/manual/gh_pr_edit) to replace the full title and body.
+A replacement can overwrite a concurrent edit.
+The [PR update endpoint](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request) offers no [conditional write](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api) for a description.
 
 If the installed `push.ready` guard refuses an update, follow its Draft cycle with `gh pr ready NUMBER --repo OWNER/REPO --undo`.
 Push the verified update, wait for its required checks, and use `pr-workflow ready` to start its automatic review.

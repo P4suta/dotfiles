@@ -48,6 +48,20 @@ Pass the same `--scope` to `plan` and `verify`:
 - `release-immutability` applies only after confirming that publication completes the draft and never overwrites published assets.
 - `security` turns on secret scanning, push protection, and SHA pinning for actions, and reports a repository that runs any action, because only a reviewer can list the permitted ones.
 
+Before a rename, record the numeric repository ID and the workflow revisions that rely on the current name.
+A [username redirect](https://docs.github.com/en/account-and-profile/concepts/username-changes#repository-references) can stop working when someone reuses the name.
+Check [action references](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository), Git remotes, Pages links, package metadata, wikis, and published articles.
+Update name checks together with the values they compare.
+Preserve published identifiers, signing identities, and historical records.
+Distinguish stored tokens from trust policies that match [OpenID Connect claims](https://docs.github.com/en/actions/reference/security/oidc#custom-claims-provided-by-github).
+Compare each policy with the claims the workflow sends after the rename, including `repository_id` where supported.
+
+Inspect workflow runs for the exact commit even when every visible check passed.
+A run with the conclusion `startup_failure` can leave no check on the commit.
+Compare the triggering event and job setup logs with the repository policy.
+Compare references on the default branch, in open PRs, and in nested actions with the [permitted actions and reusable workflows](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#allowing-select-actions-and-reusable-workflows-to-run).
+Confirm the published tag and full commit SHA before proposing a change to the list.
+
 The apply report records started, verified, and failed operations, so partial completion stays visible.
 After a failure, audit and plan again, and never roll back by weakening a protection.
 

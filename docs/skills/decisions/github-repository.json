@@ -1,7 +1,7 @@
 {
-  "revision": "d2fff772b29881358ad40b496587b3889af975accb47659a0c4ae33a72fa3670",
+  "revision": "20ca9c03eafde15ee72c96b8518794943eca4f95ff0f735d08f5b41e6bfd5ac3",
   "outcome": "implemented",
-  "reason": "The repo-settings helper lockfile moves anyhow to 1.0.105 and clap with clap_builder to 4.6.10, and every other locked package stays the same. Repository governance code and the skill text are unchanged, and the settings package checks in the push check cover the updated lockfile.",
+  "reason": "Git redirects can hide broken workflow references after a rename.\nCheck repository identity, published links, event policy, and nested action revisions before changing settings.",
   "evidence": [
     "home/dot_agents/skills/github-repository/SKILL.md",
     "home/dot_agents/skills/github-repository/assets/baseline.json",
