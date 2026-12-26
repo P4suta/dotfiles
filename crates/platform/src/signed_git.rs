@@ -28,6 +28,19 @@ pub fn git(root: &Path, arguments: &[&str], input: Option<&[u8]>) -> Result<Stri
     output(root, arguments, input, true)
 }
 
+/// Whether a branch contains a commit or contained it before a rewrite in its reflog.
+///
+/// # Errors
+/// Returns an error if Git can't read the local history or compare the commits.
+pub fn branch_held(root: &Path, local: &str, commit: &str) -> Result<bool> {
+    let command = || {
+        let mut git = Tool::Git.command();
+        git.current_dir(root);
+        git
+    };
+    Ok(crate::process::branch_held(command, local, commit)?)
+}
+
 /// Whether `descendant` contains `ancestor`.
 ///
 /// # Errors

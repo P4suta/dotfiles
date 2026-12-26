@@ -1,8 +1,10 @@
 {
-  "revision": "f7add7271cfe7f62afdbd05046f2aa8562753f8708456743720d8c61cc6055b6",
+  "revision": "def094ceeac9782dfa73658f36bc1cca7ae676a6c69244403c3fd63651b2a5a2",
   "outcome": "implemented",
-  "reason": "Name the personal owner by the login that GitHub reports for the account, with the same numeric id.\nKeep every other rule of the workflow policy as it stands.",
+  "reason": "Explain why each push destination needs read access and how to recover when a comparison fails.\nThe printed retry binds the branch names and commits to the refused push.\nGit locks the active branches during verification and publication.\nTests cover changed heads, competing writers, missing queued branches, and hook diagnostics.",
   "evidence": [
+    "crates/pr-workflow/src/publication.rs",
+    "crates/rules/src/restack_rules.rs",
     "docs/adr/merge-after-coderabbit-review-limits.md",
     "docs/adr/scope-contribution-exceptions-to-upstream-sources.md",
     "crates/platform/src/contribution.rs",
@@ -92,7 +94,7 @@
   "revisit": null,
   "size": {
     "outcome": "keep",
-    "reason": "The change touches the policy asset alone, so the entrypoint keeps its scope.\nKeep destination, authorization, issue, and integration rules together because every PR operation depends on them.",
+    "reason": "The entrypoint names the command in one clause, and the reference explains it.\nKeep destination, authorization, issue, and integration rules together because every PR operation depends on them.",
     "revisit": null
   }
 }

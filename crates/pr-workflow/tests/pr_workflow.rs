@@ -9394,6 +9394,12 @@ fn an_independent_creation_requires_a_reason() -> Result<()> {
     Ok(())
 }
 
+/// The binary in Git's own exec path, so a run never meets whichever guard the host installed.
+fn native_git(checkout: &std::path::Path) -> Result<PathBuf> {
+    Ok(PathBuf::from(git(checkout, &["--exec-path"])?)
+        .join(format!("git{}", std::env::consts::EXE_SUFFIX)))
+}
+
 impl Fixture {
     fn stack_log(&self) -> String {
         fs::read_to_string(self.directory.path().join("gh-stack.log")).unwrap_or_default()
@@ -9447,6 +9453,29 @@ impl Fixture {
         fs::write(checkout.join("topic.txt"), "Topic change.\n")?;
         scoped_git(&checkout, scope, &["add", "topic.txt"]);
         scoped_git(&checkout, scope, &["commit", "-q", "-m", "stack topic"]);
+        let repository = scope.join("origin.git");
+        let remote = repository.to_str().context("fixture remote path")?;
+        scoped_git(scope, scope, &["init", "-q", "--bare", remote]);
+        scoped_git(&repository, scope, &["config", "user.name", "Fixture"]);
+        scoped_git(
+            &repository,
+            scope,
+            &["config", "user.email", "fixture@example.com"],
+        );
+        for arguments in [
+            &["remote", "set-url", "--push", "origin", remote][..],
+            &[
+                "push",
+                "-q",
+                "origin",
+                "origin/main:refs/heads/main",
+                "parent",
+                "prior-topic",
+                "topic",
+            ],
+        ] {
+            scoped_git(&checkout, scope, arguments);
+        }
         Ok((checkout.clone(), checkout.join(".git/dotguard-stack.lease")))
     }
 
@@ -9466,6 +9495,7 @@ impl Fixture {
             .current_dir(checkout)
             .env("GIT_CONFIG_GLOBAL", self.directory.path().join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("PWF_FIXTURE_REAL_GIT", native_git(checkout)?)
             .env("GH_STACK_FIXTURE_LEASE", lease)
             .args(&arguments[1..]);
         if arguments[0] == "create" || arguments[0] == "merge" {
@@ -9585,9 +9615,7 @@ fn prune_merged_deletes_only_branches_that_merged() -> Result<()> {
     );
     let prior = git(&checkout, &["rev-parse", "prior-topic"])?;
     let parent = git(&checkout, &["rev-parse", "parent"])?;
-    // The fixture's Git forwards to the binary in Git's own exec path, so the run never meets whichever guard the host installed.
-    let real = PathBuf::from(git(&checkout, &["--exec-path"])?)
-        .join(format!("git{}", std::env::consts::EXE_SUFFIX));
+    let real = native_git(&checkout)?;
     let pulls = serde_json::json!([
         {"merged_at":"2026-10-20T00:00:00Z","head":{"ref":"prior-topic","sha":prior}},
         {"merged_at":null,"head":{"ref":"parent","sha":parent}}
@@ -9706,7 +9734,12 @@ fn start_in_stack(
 
 #[test]
 fn a_leased_restack_carries_the_issue_context_of_an_unchanged_branch() -> Result<()> {
-    for (action, keeps_change) in [("sync", true), ("rebase", true), ("sync", false)] {
+    for (action, keeps_change, refused) in [
+        ("sync", true, false),
+        ("sync", false, false),
+        ("sync", true, true),
+        ("rebase", true, true),
+    ] {
         let fixture = Fixture::new(BODY)?;
         let scope = fixture.directory.path();
         let (checkout, lease) =
@@ -9748,6 +9781,9 @@ fn a_leased_restack_carries_the_issue_context_of_an_unchanged_branch() -> Result
             scoped_git(&checkout, scope, &["switch", "--quiet", "topic"]);
             changed
         };
+        if refused {
+            refuse_pushes(&checkout)?;
+        }
         let output = fixture
             .stack_command(&checkout, &lease, &[action])?
             .env("HOME", fixture.context_home.path())
@@ -9758,8 +9794,9 @@ fn a_leased_restack_carries_the_issue_context_of_an_unchanged_branch() -> Result
                 format!("parent={new_parent}\nprior-topic={new_prior}\ntopic={new_topic}"),
             )
             .output()?;
-        assert!(
+        assert_eq!(
             output.status.success(),
+            !refused,
             "{action}, keeps change {keeps_change}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -9808,7 +9845,8 @@ fn stack_sync_and_rebase_run_gh_stack_under_the_lease_and_release_it() -> Result
     assert_eq!(
         fixture.stack_log(),
         "gh-stack checkout topic repo=34dipity/project leased=true notifier=1\n\
-         gh-stack sync repo=34dipity/project leased=true notifier=1\n"
+         gh-stack sync repo=34dipity/project leased=true notifier=1\n\
+         gh-stack view --json repo=34dipity/project leased=false notifier=1\n"
     );
     assert!(!lease.exists());
 
@@ -9847,6 +9885,618 @@ fn stack_sync_and_rebase_run_gh_stack_under_the_lease_and_release_it() -> Result
     );
     assert_eq!(record["rule"], "pr.stack");
     assert_eq!(other.stack_log(), "");
+    Ok(())
+}
+
+/// The commit that the stack's remote holds for `branch`.
+fn remote_head(scope: &std::path::Path, branch: &str) -> String {
+    let reference = format!("refs/heads/{branch}");
+    scoped_git(&scope.join("origin.git"), scope, &["rev-parse", &reference])
+}
+
+#[test]
+fn a_stack_sync_publishes_a_later_commit() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let scope = fixture.directory.path();
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    fs::write(checkout.join("topic.txt"), "Later topic change.\n")?;
+    scoped_git(
+        &checkout,
+        scope,
+        &["commit", "-q", "-a", "-m", "later topic"],
+    );
+    let output = fixture
+        .stack_command(&checkout, &lease, &["sync"])?
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        remote_head(scope, "topic"),
+        scoped_git(&checkout, scope, &["rev-parse", "HEAD"])
+    );
+    Ok(())
+}
+
+/// Rebases a copy of each stack branch onto an updated trunk, and returns the branches with their rebased heads, bottom first.
+fn rebased_heads(
+    checkout: &std::path::Path,
+    scope: &std::path::Path,
+) -> Result<Vec<(&'static str, String)>> {
+    let trunk = &["switch", "--quiet", "--detach", "origin/main"];
+    scoped_git(checkout, scope, trunk);
+    fs::write(checkout.join("trunk.txt"), "Updated trunk.\n")?;
+    scoped_git(checkout, scope, &["add", "trunk.txt"]);
+    scoped_git(checkout, scope, &["commit", "-q", "-m", "updated trunk"]);
+    let mut base = scoped_git(checkout, scope, &["rev-parse", "HEAD"]);
+    let mut heads = Vec::new();
+    for branch in ["parent", "prior-topic", "topic"] {
+        base = replay(checkout, scope, branch, &base);
+        heads.push((branch, base.clone()));
+    }
+    Ok(heads)
+}
+
+/// The rebased heads as the stand-in for gh-stack reads them.
+fn rewrites(heads: &[(&str, String)]) -> String {
+    let lines: Vec<_> = heads
+        .iter()
+        .map(|(name, to)| format!("{name}={to}"))
+        .collect();
+    lines.join("\n")
+}
+
+/// Refuses every push from `checkout` until the caller removes the returned pre-push hook.
+fn refuse_pushes(checkout: &std::path::Path) -> Result<PathBuf> {
+    let hook = checkout.join(".git/hooks/pre-push");
+    fs::create_dir_all(checkout.join(".git/hooks"))?;
+    fs::write(&hook, "#!/bin/sh\necho 'the hook refuses' >&2\nexit 1\n")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(hook)
+}
+
+/// A stack after a command that rebased every branch.
+struct Restacked {
+    fixture: Fixture,
+    checkout: PathBuf,
+    lease: PathBuf,
+    heads: Vec<(&'static str, String)>,
+    output: Output,
+}
+
+impl Restacked {
+    fn push(&self) -> Result<Output> {
+        Ok(self
+            .fixture
+            .stack_command(&self.checkout, &self.lease, &["push"])?
+            .output()?)
+    }
+}
+
+fn unpublished_restack() -> Result<Restacked> {
+    restacked(&["sync"], true)
+}
+
+/// Runs the stack command over rebased branches, while a pre-push hook refuses every push if `refused` holds.
+fn restacked(arguments: &[&str], refused: bool) -> Result<Restacked> {
+    let fixture = Fixture::new(BODY)?;
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    let heads = rebased_heads(&checkout, fixture.directory.path())?;
+    let hook = refused.then(|| refuse_pushes(&checkout)).transpose()?;
+    let output = fixture
+        .stack_command(&checkout, &lease, arguments)?
+        .env("GH_STACK_FIXTURE_REWRITE", rewrites(&heads))
+        .output()?;
+    hook.map(fs::remove_file).transpose()?;
+    Ok(Restacked {
+        fixture,
+        checkout,
+        lease,
+        heads,
+        output,
+    })
+}
+
+/// A second `stack sync` finds nothing to rebase, so its push carries no lease and the remote rejects it.
+#[test]
+fn stack_push_publishes_a_finished_restack_under_the_lease() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let output = stack.push()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    for (branch, head) in &stack.heads {
+        assert_eq!(
+            remote_head(stack.fixture.directory.path(), branch),
+            *head,
+            "{branch}"
+        );
+    }
+    let log = stack.fixture.stack_log();
+    assert!(
+        log.contains(
+            "gh-stack push --remote origin repo=34dipity/project leased=true notifier=1\n"
+        )
+    );
+    assert_eq!(log.matches("gh-stack sync ").count(), 1, "{log}");
+    assert!(!stack.lease.exists());
+    Ok(())
+}
+
+/// gh-stack's `rebase` pushes nothing, and its next `sync` finds nothing to rebase and pushes without a lease.
+#[test]
+fn a_stack_rebase_publishes_its_restack() -> Result<()> {
+    for arguments in [&["rebase"][..], &["rebase", "--continue"]] {
+        let stack = restacked(arguments, false)?;
+        for (branch, head) in &stack.heads {
+            assert_eq!(remote_head(stack.fixture.directory.path(), branch), *head);
+        }
+        assert!(stack.output.status.success());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_aborted_rebase_publishes_nothing() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    let output = fixture
+        .stack_command(&checkout, &lease, &["rebase", "--abort"])?
+        .output()?;
+    assert!(output.status.success());
+    assert_eq!(
+        fixture.stack_log(),
+        "gh-stack rebase --abort repo=34dipity/project leased=true notifier=1\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_second_refused_push_names_the_unpublished_branches_again() -> Result<()> {
+    let stack = unpublished_restack()?;
+    refuse_pushes(&stack.checkout)?;
+    let output = stack.push()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("dotfiles-refusal/2 "));
+    assert_eq!(refusal(&output), refusal(&stack.output));
+    Ok(())
+}
+
+/// Adds an empty commit to the local `branch` and returns to `topic`.
+fn commit_on(stack: &Restacked, branch: &str) {
+    for arguments in [
+        &["switch", "--quiet", branch][..],
+        &["commit", "--quiet", "--allow-empty", "-m", "later"],
+        &["switch", "--quiet", "topic"],
+    ] {
+        scoped_git(&stack.checkout, stack.fixture.directory.path(), arguments);
+    }
+}
+
+#[test]
+fn stack_push_publishes_only_the_parent_that_passed_the_restack_check() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let output = stack
+        .fixture
+        .stack_command(&stack.checkout, &stack.lease, &["push"])?
+        .env("GH_STACK_FIXTURE_MOVE_PARENT", "1")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (branch, head) in &stack.heads {
+        assert_eq!(remote_head(scope, branch), *head);
+    }
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Concurrent update refused"));
+    commit_on(&stack, "parent");
+    Ok(())
+}
+
+#[test]
+fn stack_push_refuses_a_member_that_lacks_commits_of_its_parent() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let published = remote_head(stack.fixture.directory.path(), "topic");
+    commit_on(&stack, "parent");
+    let output = stack.push()?;
+    let record = refusal(&output);
+    assert_eq!(
+        record["next"],
+        "pr-workflow stack sync --repo 34dipity/project"
+    );
+    assert_eq!(record["evidence"], serde_json::json!(["prior-topic"]));
+    let kept = remote_head(stack.fixture.directory.path(), "topic");
+    assert_eq!(kept, published);
+    Ok(())
+}
+
+#[test]
+fn stack_push_publishes_a_restack_whose_trunk_moved_later() -> Result<()> {
+    let stack = unpublished_restack()?;
+    commit_on(&stack, "main");
+    let output = stack.push()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    Ok(())
+}
+
+/// gh-stack v0.3.0 ends `sync` successfully after a refused push.
+#[test]
+fn a_refused_push_fails_the_sync_and_names_each_unpublished_branch() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let stderr = String::from_utf8_lossy(&stack.output.stderr);
+    assert!(stderr.contains("Push failed: the hook refuses"), "{stderr}");
+    assert!(!stack.output.status.success());
+    let record = refusal(&stack.output);
+    assert_eq!(record["rule"], "pr.stack-publication");
+    let mut expected = "pr-workflow stack push --repo 34dipity/project".to_owned();
+    for (branch, head) in &stack.heads {
+        write!(expected, " --expect-head {branch}:{head}")?;
+    }
+    assert_eq!(record["next"], expected);
+    let unpublished = stack.heads.iter().map(|(branch, head)| {
+        let remote = remote_head(scope, branch);
+        format!("{branch}: {head} here, {remote} on the remote")
+    });
+    assert_eq!(
+        record["evidence"],
+        serde_json::json!(unpublished.collect::<Vec<_>>())
+    );
+    for (branch, head) in &stack.heads {
+        let local = scoped_git(&stack.checkout, scope, &["rev-parse", branch]);
+        assert_eq!(local, *head);
+        assert_ne!(remote_head(scope, branch), *head);
+    }
+    let topic = remote_head(scope, "topic");
+    commit_on(&stack, "topic");
+    let retry = stack
+        .fixture
+        .stack_command(&stack.checkout, &stack.lease, &["push"])?
+        .args(expected.split_whitespace().skip(5))
+        .output()?;
+    assert!(!retry.status.success());
+    assert!(String::from_utf8_lossy(&retry.stderr).contains("stack heads changed"));
+    assert_eq!(remote_head(scope, "topic"), topic);
+    assert!(!stack.fixture.stack_log().contains("gh-stack push "));
+    Ok(())
+}
+
+/// Adds a commit to the remote's `branch` that no local branch ever held, and returns it.
+fn foreign_commit(scope: &std::path::Path, branch: &str) -> String {
+    let remote = scope.join("origin.git");
+    let base = remote_head(scope, branch);
+    let tree = format!("{base}^{{tree}}");
+    let commit = ["commit-tree", &tree, "-p", &base, "-m", "foreign"];
+    let commit = scoped_git(&remote, scope, &commit);
+    let reference = format!("refs/heads/{branch}");
+    scoped_git(&remote, scope, &["update-ref", &reference, &commit]);
+    commit
+}
+
+fn mirror_of(scope: &std::path::Path, checkout: &std::path::Path) -> Result<PathBuf> {
+    scoped_git(
+        scope,
+        scope,
+        &["clone", "--bare", "-q", "origin.git", "mirror.git"],
+    );
+    let original = scope.join("origin.git");
+    let mirror = scope.join("mirror.git");
+    let set_url = |path: &std::path::Path, add: bool| -> Result<()> {
+        let mut args = vec!["remote", "set-url", "--push"];
+        if add {
+            args.push("--add");
+        }
+        args.extend(["origin", path.to_str().context("fixture remote path")?]);
+        scoped_git(checkout, scope, &args);
+        Ok(())
+    };
+    set_url(&mirror, false)?;
+    set_url(&original, true)?;
+    Ok(mirror)
+}
+
+#[test]
+fn stack_rebase_never_publishes_another_checkout() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let scope = fixture.directory.path();
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    scoped_git(&checkout, scope, &["branch", "other"]);
+    let heads = rebased_heads(&checkout, scope)?;
+    let output = fixture
+        .stack_command(&checkout, &lease, &["rebase"])?
+        .env("GH_STACK_FIXTURE_REWRITE", rewrites(&heads))
+        .env("GH_STACK_FIXTURE_SWITCH_AFTER_REBASE", "other")
+        .output()?;
+    assert!(!fixture.stack_log().contains("gh-stack push "));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("checkout changed"));
+    assert!(!lease.exists());
+    Ok(())
+}
+
+#[test]
+fn stack_sync_never_accepts_the_publication_of_a_different_stack() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let scope = fixture.directory.path();
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    scoped_git(&checkout, scope, &["branch", "other"]);
+    scoped_git(&checkout, scope, &["push", "-q", "origin", "other"]);
+    let original = remote_head(scope, "topic");
+    let heads = rebased_heads(&checkout, scope)?;
+    refuse_pushes(&checkout)?;
+    let output = fixture
+        .stack_command(&checkout, &lease, &["sync"])?
+        .env("GH_STACK_FIXTURE_REWRITE", rewrites(&heads))
+        .env("GH_STACK_FIXTURE_SWITCH_AFTER_SYNC", "other")
+        .output()?;
+    assert_eq!(remote_head(scope, "topic"), original);
+    assert!(!output.status.success());
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("checkout changed"), "{message}");
+    assert!(!message.contains("stack push"));
+    assert!(!lease.exists());
+    Ok(())
+}
+
+#[test]
+fn stack_sync_accepts_different_descendants_at_each_push_destination() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let scope = fixture.directory.path();
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    let mirror = mirror_of(scope, &checkout)?;
+    let topic = remote_head(scope, "topic");
+    let foreign = foreign_commit(scope, "topic");
+    let output = fixture
+        .stack_command(&checkout, &lease, &["sync"])?
+        .output()?;
+    assert!(output.status.success());
+    assert_eq!(scoped_git(&mirror, scope, &["rev-parse", "topic"]), topic);
+    assert_eq!(remote_head(scope, "topic"), foreign);
+    Ok(())
+}
+
+#[test]
+fn stack_push_reports_the_hook_failure_without_exposing_the_destination() -> Result<()> {
+    let stack = unpublished_restack()?;
+    mirror_of(stack.fixture.directory.path(), &stack.checkout)?;
+    let hook = refuse_pushes(&stack.checkout)?;
+    fs::write(
+        hook,
+        "#!/bin/sh\necho 'dependency check refused' >&2\necho \"target $2\" >&2\necho 'https://user:sample@mirror.invalid/repo' >&2\nexit 1\n",
+    )?;
+    let output = stack.push()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("dependency check refused"));
+    assert!(!stderr.contains("mirror.git"));
+    assert!(!stderr.contains("user:sample"));
+    assert_eq!(refusal(&output), refusal(&stack.output));
+    Ok(())
+}
+
+#[test]
+fn stack_push_takes_its_lease_from_the_only_push_destination() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let mirror = mirror_of(scope, &stack.checkout)?;
+    let url = mirror.to_str().context("mirror path")?;
+    scoped_git(
+        &stack.checkout,
+        scope,
+        &["config", "--replace-all", "remote.origin.pushurl", url],
+    );
+    let prior = remote_head(scope, "prior-topic");
+    scoped_git(
+        &scope.join("origin.git"),
+        scope,
+        &["update-ref", "refs/heads/topic", &prior],
+    );
+    let hook = refuse_pushes(&stack.checkout)?;
+    fs::write(&hook, "#!/bin/sh\necho \"blocked at $2\" >&2\nexit 1\n")?;
+    let blocked = stack.push()?;
+    assert!(!blocked.status.success());
+    fs::remove_file(hook)?;
+    let retry = stack.push()?;
+    assert_eq!(
+        retry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let message = String::from_utf8_lossy(&blocked.stderr);
+    assert!(message.contains("blocked at"));
+    assert!(!message.contains(url));
+    for (branch, head) in &stack.heads {
+        assert_eq!(scoped_git(&mirror, scope, &["rev-parse", branch]), *head);
+    }
+    assert_eq!(remote_head(scope, "topic"), prior);
+    let remote = ["remote", "get-url", "--push", "origin"];
+    assert_eq!(scoped_git(&stack.checkout, scope, &remote), url);
+    Ok(())
+}
+
+#[test]
+fn stack_push_retries_the_destinations_that_lack_the_restack() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let mirror = mirror_of(scope, &stack.checkout)?;
+    let source = stack.checkout.to_str().context("checkout path")?;
+    for (branch, _) in &stack.heads {
+        let spec = format!("+refs/heads/{branch}:refs/heads/{branch}");
+        scoped_git(&mirror, scope, &["fetch", "--quiet", source, &spec]);
+    }
+    let destinations = ["remote", "get-url", "--push", "--all", "origin"];
+    let before = scoped_git(&stack.checkout, scope, &destinations);
+    let output = stack.push()?;
+    assert!(output.status.success());
+    assert_eq!(scoped_git(&stack.checkout, scope, &destinations), before);
+    for (branch, head) in &stack.heads {
+        assert_eq!(remote_head(scope, branch), *head);
+        assert_eq!(scoped_git(&mirror, scope, &["rev-parse", branch]), *head);
+    }
+    assert_eq!(
+        stack.fixture.stack_log().matches("gh-stack push ").count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn stack_push_checks_every_push_destination_before_changing_any_branch() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let mirror = mirror_of(scope, &stack.checkout)?;
+    let topic = remote_head(scope, "topic");
+    let foreign = foreign_commit(scope, "topic");
+    let output = stack.push()?;
+    assert_eq!(scoped_git(&mirror, scope, &["rev-parse", "topic"]), topic);
+    assert_eq!(remote_head(scope, "topic"), foreign);
+    assert!(!output.status.success());
+    assert!(!stack.fixture.stack_log().contains("gh-stack push "));
+    Ok(())
+}
+
+#[test]
+fn stack_push_keeps_a_commit_that_only_the_remote_holds() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let foreign = foreign_commit(scope, "topic");
+    let output = stack.push()?;
+    assert!(!output.status.success());
+    assert_eq!(remote_head(scope, "topic"), foreign);
+    let record = refusal(&output);
+    let merge = format!("git switch --no-guess -- topic && git merge --no-edit {foreign}");
+    assert_eq!(record["next"], merge);
+    let object = scoped_git(&stack.checkout, scope, &["cat-file", "-t", &foreign]);
+    assert_eq!(object, "commit");
+    let heads = format!("topic: {} here, {foreign} on the remote", stack.heads[2].1);
+    assert_eq!(record["evidence"], serde_json::json!([heads]));
+    Ok(())
+}
+
+/// The sync that a lagging member needs would push over the foreign commit.
+#[test]
+fn stack_push_names_a_foreign_commit_before_a_lagging_member() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let foreign = foreign_commit(scope, "topic");
+    commit_on(&stack, "parent");
+    let output = stack.push()?;
+    let merge = format!("git switch --no-guess -- topic && git merge --no-edit {foreign}");
+    assert_eq!(refusal(&output)["next"], merge);
+    assert_eq!(remote_head(scope, "topic"), foreign);
+    Ok(())
+}
+
+#[test]
+fn stack_push_publishes_a_merged_foreign_commit() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let foreign = foreign_commit(scope, "topic");
+    let remote = scope.join("origin.git");
+    let refused = stack.push()?;
+    let merge = format!("git switch --no-guess -- topic && git merge --no-edit {foreign}");
+    assert_eq!(refusal(&refused)["next"], merge);
+    scoped_git(
+        &stack.checkout,
+        scope,
+        &["switch", "--no-guess", "--", "topic"],
+    );
+    scoped_git(&stack.checkout, scope, &["merge", "--no-edit", &foreign]);
+    let output = stack.push()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let merged = scoped_git(&remote, scope, &["rev-parse", "topic^2"]);
+    assert_eq!(merged, foreign);
+    Ok(())
+}
+
+#[test]
+fn a_second_sync_names_every_unpublished_branch_and_fetches_the_foreign_commit() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let foreign = foreign_commit(stack.fixture.directory.path(), "topic");
+    let output = stack
+        .fixture
+        .stack_command(&stack.checkout, &stack.lease, &["sync"])?
+        .output()?;
+    let record = refusal(&output);
+    let merge = format!("git switch --no-guess -- topic && git merge --no-edit {foreign}");
+    assert_eq!(record["next"], merge);
+    let unpublished = record["evidence"].as_array().context("evidence")?;
+    assert_eq!(unpublished.len(), stack.heads.len());
+    Ok(())
+}
+
+#[test]
+fn stack_push_skips_a_queued_branch_without_a_local_ref() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let output = stack
+        .fixture
+        .stack_command(&stack.checkout, &stack.lease, &["push"])?
+        .env(
+            "GH_STACK_FIXTURE_MEMBERS",
+            "parent=merged\nqueued-elsewhere=queued\ntopic",
+        )
+        .output()?;
+    assert!(output.status.success());
+    assert_eq!(remote_head(scope, "topic"), stack.heads[2].1);
+    Ok(())
+}
+
+#[test]
+fn stack_push_leaves_out_merged_and_queued_members() -> Result<()> {
+    let stack = unpublished_restack()?;
+    let scope = stack.fixture.directory.path();
+    let left_out = ["parent", "prior-topic"].map(|branch| (branch, remote_head(scope, branch)));
+    let output = stack
+        .fixture
+        .stack_command(&stack.checkout, &stack.lease, &["push"])?
+        .env(
+            "GH_STACK_FIXTURE_MEMBERS",
+            "parent=merged\nprior-topic=queued\ntopic",
+        )
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(remote_head(scope, "topic"), stack.heads[2].1);
+    for (branch, head) in left_out {
+        assert_eq!(remote_head(scope, branch), head);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_remote_branch_ahead_of_the_local_one_counts_as_published() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let scope = fixture.directory.path();
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    let remote = scope.join("origin.git");
+    scoped_git(&remote, scope, &["config", "user.useConfigOnly", "true"]);
+    let settings = scoped_git(&remote, scope, &["config", "--local", "--list"]);
+    assert!(settings.lines().any(|line| line == "user.name=Fixture"));
+    let foreign = foreign_commit(scope, "topic");
+    let log = ["log", "-1", "--format=%an <%ae>", &foreign];
+    let author = scoped_git(&remote, scope, &log);
+    assert_eq!(author, "Fixture <fixture@example.com>");
+    let output = fixture
+        .stack_command(&checkout, &lease, &["sync"])?
+        .env("GH_STACK_FIXTURE_SKIP_FETCH", "1")
+        .output()?;
+    assert!(output.status.success());
+    let object = scoped_git(&checkout, scope, &["cat-file", "-t", &foreign]);
+    assert_eq!(object, "commit");
+    assert!(!checkout.join(".git/FETCH_HEAD").exists());
+    assert_eq!(remote_head(scope, "topic"), foreign);
     Ok(())
 }
 
@@ -10093,7 +10743,8 @@ fn a_stack_merges_together_after_restacking_and_verifies_each_head() -> Result<(
     assert_eq!(
         fixture.stack_log(),
         "gh-stack checkout https://github.com/34dipity/project/pull/17 repo=34dipity/project leased=true notifier=1\n\
-         gh-stack sync repo=34dipity/project leased=true notifier=1\n"
+         gh-stack sync repo=34dipity/project leased=true notifier=1\n\
+         gh-stack view --json repo=34dipity/project leased=false notifier=1\n"
     );
     assert_eq!(mutations(&fixture.log()?), Vec::<String>::new());
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -10102,6 +10753,49 @@ fn a_stack_merges_together_after_restacking_and_verifies_each_head() -> Result<(
             && stdout.contains(&format!("#17 merged at {top}")),
         "{stdout}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_stack_merge_stops_at_a_restack_it_cannot_publish() -> Result<()> {
+    let closed = format!("{BODY}\nCloses #23.\n");
+    let fixture = Fixture::new(BODY)?;
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    let parent = git(&checkout, &["rev-parse", "parent"])?;
+    let top = git(&checkout, &["rev-parse", "HEAD"])?;
+    let heads = rebased_heads(&checkout, fixture.directory.path())?;
+    refuse_pushes(&checkout)?;
+    let arguments = ["merge", "--pr", "17", "--interval", "0", "--timeout", "0"];
+    let output = fixture
+        .stack_command(&checkout, &lease, &arguments)?
+        .env("GH_STACK_FIXTURE_REWRITE", rewrites(&heads))
+        .env(
+            "GH_FIXTURE_LIST",
+            r#"[{"number":5,"headRefName":"parent","baseRefName":"main"},{"number":17,"headRefName":"topic","baseRefName":"parent"}]"#,
+        )
+        .env(
+            "GH_FIXTURE_VIEWS",
+            [
+                read(5, &parent, false, &closed, PASSING, "BLOCKED"),
+                read(17, &top, false, &closed, PASSING, "BLOCKED"),
+            ]
+            .join("\n"),
+        )
+        .env("GH_FIXTURE_BEHIND", &top)
+        .output()?;
+    assert_eq!(refusal(&output)["rule"], "pr.stack-publication");
+    let topic = git(&checkout, &["rev-parse", "topic"])?;
+    assert_ne!(topic, top);
+    let records = fixture
+        .directory
+        .path()
+        .join(".local/state/pr-workflow/assessments/34dipity__project");
+    assert!(fs::read_dir(records)?.filter_map(Result::ok).any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&format!("{topic}-"))
+    }));
     Ok(())
 }
 

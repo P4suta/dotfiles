@@ -1484,7 +1484,7 @@ fn reject_reporting_an_unchanged_skill() {
 verifier = "kani"
 source = "crates/rules/src/restack_rules.rs"
 probes = '''
-use production::{Carry, Movement, carry};
+use production::{Carry, Movement, RemoteHead, carry, drops_foreign_commits, unpublished};
 #[kani::proof]
 fn reject_carrying_a_rewrite_that_changed_the_branch() {
     assert!(carry(Movement::Rewritten, true, false) == Carry::Carried);
@@ -1504,6 +1504,30 @@ fn reject_carrying_an_unmoved_branch() {
 #[kani::proof]
 fn reject_leaving_a_context_that_still_holds() {
     assert!(carry(Movement::StillCurrent, true, false) == Carry::Left);
+}
+#[kani::proof]
+fn reject_counting_an_absent_branch_as_published() {
+    assert!(!unpublished(None));
+}
+#[kani::proof]
+fn reject_counting_a_missing_local_head_as_published() {
+    assert!(!unpublished(Some(RemoteHead { holds_local: false, held_locally: true })));
+}
+#[kani::proof]
+fn reject_counting_a_remote_ahead_as_unpublished() {
+    assert!(unpublished(Some(RemoteHead { holds_local: true, held_locally: false })));
+}
+#[kani::proof]
+fn reject_dropping_commits_that_the_local_branch_never_held() {
+    assert!(!drops_foreign_commits(Some(RemoteHead { holds_local: false, held_locally: false })));
+}
+#[kani::proof]
+fn reject_protecting_a_head_that_the_local_branch_held() {
+    assert!(drops_foreign_commits(Some(RemoteHead { holds_local: false, held_locally: true })));
+}
+#[kani::proof]
+fn reject_protecting_an_absent_branch() {
+    assert!(drops_foreign_commits(None));
 }
 '''
 

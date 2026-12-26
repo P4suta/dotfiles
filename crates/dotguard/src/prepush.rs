@@ -30,9 +30,20 @@ fn classify(local_sha: &str, remote_sha: &str) -> Verdict {
     if unresolved != Verdict::Undecidable {
         return unresolved;
     }
-    let known = real_git::succeeds(&["cat-file", "-e", &format!("{remote_sha}^{{commit}}")]);
-    let descends =
-        known && real_git::succeeds(&["merge-base", "--is-ancestor", remote_sha, local_sha]);
+    let known = real_git::succeeds(&[
+        "--no-replace-objects",
+        "cat-file",
+        "-e",
+        &format!("{remote_sha}^{{commit}}"),
+    ]);
+    let descends = known
+        && real_git::succeeds(&[
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            remote_sha,
+            local_sha,
+        ]);
     crate::guard_rules::push(
         local_sha.as_bytes(),
         remote_sha.as_bytes(),
@@ -301,6 +312,7 @@ fn judge(remote: &str, input: &str) -> i32 {
         return 0;
     }
     let mut problems: Vec<Problem> = Vec::new();
+    let mut leased = std::env::var_os(crate::stack::TOKEN).is_some() && crate::stack::leased(&[]);
 
     for line in input.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -309,6 +321,18 @@ fn judge(remote: &str, input: &str) -> i32 {
         };
 
         let verdict = classify(local_sha, remote_sha);
+        if leased && verdict != Verdict::Advance {
+            leased = verdict == Verdict::Rewrite
+                && local_ref == remote_ref
+                && local_ref.starts_with("refs/heads/")
+                && real_git::find().is_some_and(|git| {
+                    platform::process::branch_held(|| real_git::at(&git), local_ref, remote_sha)
+                        .unwrap_or_else(|error| {
+                            eprintln!("could not check the history of {local_ref}: {error}");
+                            false
+                        })
+                });
+        }
         let detail = match verdict {
             Verdict::Advance => continue,
             Verdict::Delete => format!(
@@ -350,11 +374,7 @@ fn judge(remote: &str, input: &str) -> i32 {
     let rewrites = problems
         .iter()
         .all(|p| !matches!(p.verdict, Verdict::Delete));
-    match gate_rules::admission(
-        rewrites,
-        rewrites && crate::stack::leased(&[]),
-        bypass::bypassed(Rule::Force),
-    ) {
+    match gate_rules::admission(rewrites, rewrites && leased, bypass::bypassed(Rule::Force)) {
         Admission::Tooling => {
             bypass::record("STACK", Rule::Force, "pre-push non-fast-forward", &argv);
             return 0;

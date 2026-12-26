@@ -133,7 +133,7 @@ pub(super) struct Restacking {
 }
 
 /// The local head of `branch`, if the branch exists.
-fn branch_head(root: &Path, branch: &str) -> Option<String> {
+pub(super) fn branch_head(root: &Path, branch: &str) -> Option<String> {
     state::git(
         root,
         &[
@@ -149,7 +149,7 @@ fn branch_head(root: &Path, branch: &str) -> Option<String> {
 }
 
 /// The commit a stack member's base names: the remote trunk, or the local head of a parent member.
-fn base_head(root: &Path, base: &str, trunk: &str) -> Result<String> {
+pub(super) fn base_head(root: &Path, base: &str, trunk: &str) -> Result<String> {
     let reference = if base == trunk {
         format!("refs/remotes/origin/{trunk}")
     } else if branch_head(root, base).is_some() {

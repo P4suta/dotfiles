@@ -111,6 +111,7 @@ The stack commands run it in a checkout whose `origin` matches the target.
 ```console
 pr-workflow stack create --repo OWNER/REPO --issue 23 --head feature --base parent --title "feat: ..." --body-file body.md
 pr-workflow stack sync --repo OWNER/REPO
+pr-workflow stack push --repo OWNER/REPO
 pr-workflow stack rebase --repo OWNER/REPO [--continue | --abort]
 pr-workflow stack merge --repo OWNER/REPO --pr 18
 pr-workflow merge --repo OWNER/REPO --pr 17 --pr 19
@@ -127,7 +128,22 @@ A clean merge permits creation.
 A conflict refuses creation and names the conflicting PR and the required next step.
 Git execution failures stop creation, and no flag overrides a conflict.
 `stack create` opens a draft on the parent's open PR and links the chain down to the trunk.
-`stack sync` and `stack rebase` hold the repository's stack lease, the only way dotguard admits a rebase or leased force push of a published branch besides an `ALLOW_FORCE` waiver.
+`stack sync`, `stack push`, and `stack rebase` hold the repository's stack lease, the only way dotguard admits a rebase or leased force push of a published branch besides an `ALLOW_FORCE` waiver.
+After the push, they check whether each push destination contains every active branch head.
+They leave out merged and queued members.
+`stack merge` makes the same comparison after a restack.
+A head that the remote lacks fails the command, which names each unpublished branch.
+Git needs read access to list the remote branches and fetch the commits each destination advertises.
+Restore read access before retrying a failed comparison, even if the push succeeded.
+When a hook or the remote refuses a finished restack, fix the cause and run the printed `stack push` command.
+Its `--expect-head` arguments bind the retry to the listed branch names and commits.
+If the heads changed, inspect the stack before running `stack push` without those arguments to publish the current heads.
+Git locks the active branches during the restack check, push, and readback.
+The command fetches missing commits from the destination that advertised them.
+It retries only the destinations that lack a head, with a separate lease for each destination.
+It refuses to drop commits that the local branch never held.
+Follow the printed command to merge the fetched commit into its branch, then run `stack push` again.
+It also refuses a branch that lacks commits of the branch below it, and `stack sync` restacks and publishes that stack.
 `merge` takes independent PRs in order.
 It fetches the head and base before checking evidence, updates a behind head by merge, and waits for every head check.
 It marks a draft ready and merges the verified head with `--match-head-commit`.

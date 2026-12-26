@@ -246,6 +246,42 @@ pub fn repository_command(program: impl AsRef<OsStr>) -> Command {
     construct::<false>(program)
 }
 
+/// Whether a branch contains a commit or contained it before a rewrite in its reflog.
+/// The first Git process lists exclusions on a pipe so even a long reflog fits.
+///
+/// # Errors
+/// Returns an error when Git can't read the reflog or compare the commits.
+pub fn branch_held(git: impl Fn() -> Command, local: &str, commit: &str) -> io::Result<bool> {
+    let revisions = || {
+        let mut command = git();
+        command.args(["--no-replace-objects", "rev-list"]);
+        command
+    };
+    let mut former = revisions()
+        .args([
+            "--walk-reflogs",
+            "--no-commit-header",
+            "--format=^%H",
+            local,
+        ])
+        .stdout(process::Stdio::piped())
+        .spawn()?;
+    let pipe = former
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("missing branch history pipe"))?;
+    let result = revisions()
+        .args(["--max-count=1", "--stdin", commit, &format!("^{local}")])
+        .stdin(pipe)
+        .output();
+    let history = former.wait()?;
+    let compared = result?;
+    if !history.success() || !compared.status.success() {
+        return Err(io::Error::other("Git failed to compare branch history"));
+    }
+    Ok(compared.stdout.is_empty())
+}
+
 /// A process that inherits only the explicitly constructed environment.
 #[must_use]
 pub fn isolated_command<K, V>(

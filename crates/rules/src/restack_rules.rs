@@ -1,4 +1,4 @@
-//! Whether a leased restack carries a branch's issue context to its rewritten head.
+//! Whether a leased restack carries a branch's issue context to its rewritten head, and whether the remote holds that head.
 
 /// How the restack moved a branch relative to the start commit that its issue context records.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,6 +31,32 @@ pub const fn carry(movement: Movement, was_current: bool, same_change: bool) -> 
     }
 }
 
+/// What the remote's head of a stack branch shares with the local branch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub struct RemoteHead {
+    /// The remote's head contains the local head.
+    pub holds_local: bool,
+    /// The local branch contains the remote's head, or contained it before a rewrite.
+    pub held_locally: bool,
+}
+
+/// Whether the remote lacks the local head, as it does after a refused push.
+#[must_use]
+pub const fn unpublished(remote: Option<RemoteHead>) -> bool {
+    match remote {
+        Some(head) => !head.holds_local,
+        None => true,
+    }
+}
+
+/// Whether a push would drop commits that the local branch never held.
+/// gh-stack fetches right before its push, so its lease accepts whatever head the remote holds by then.
+#[must_use]
+pub const fn drops_foreign_commits(remote: Option<RemoteHead>) -> bool {
+    matches!(remote, Some(head) if !head.held_locally)
+}
+
 #[cfg(any(test, kani))]
 mod proofs {
     use super::*;
@@ -60,6 +86,24 @@ mod proofs {
         kani::cover!(decided == Carry::Left);
         kani::cover!(decided == Carry::Unchanged);
     }
+
+    pub fn spec_publication(remote: Option<RemoteHead>) {
+        let published = remote.is_some_and(|head| head.holds_local);
+        assert_eq!(unpublished(remote), !published);
+        let replaceable = remote.is_none_or(|head| head.held_locally);
+        assert_eq!(drops_foreign_commits(remote), !replaceable);
+    }
+
+    #[cfg(kani)]
+    #[kani::proof]
+    fn a_remote_head_decides_what_it_publishes_and_what_a_push_drops() {
+        let remote: Option<RemoteHead> = kani::any();
+        spec_publication(remote);
+        kani::cover!(unpublished(remote));
+        kani::cover!(!unpublished(remote));
+        kani::cover!(drops_foreign_commits(remote));
+        kani::cover!(!drops_foreign_commits(remote));
+    }
 }
 
 #[cfg(test)]
@@ -76,6 +120,17 @@ mod tests {
             for [was_current, same_change] in crate::domain::flags() {
                 proofs::spec_carry(movement, was_current, same_change);
             }
+        }
+    }
+
+    #[test]
+    fn every_remote_head_meets_the_publication_specification() {
+        proofs::spec_publication(None);
+        for [holds_local, held_locally] in crate::domain::flags() {
+            proofs::spec_publication(Some(RemoteHead {
+                holds_local,
+                held_locally,
+            }));
         }
     }
 

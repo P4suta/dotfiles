@@ -68,7 +68,7 @@ It also skips stale PRs that already conflict with their own base and reports ev
 For every PR outside the selected parent chain, `create` refuses shared commits and merges overlapping heads in memory using their merge base.
 A clean merge permits creation.
 A dependency names the PR to stack on, or requires resolution before extending an existing stack.
-Restack with `pr-workflow stack sync` or `stack rebase`.
+Restack with `pr-workflow stack sync` or `stack rebase`, and publish a finished restack whose push failed with `stack push`.
 Never use a manual rebase or force push.
 Merge with `pr-workflow merge` or `stack merge`.
 The section [stacks and merging](references/workflow.md#stacks-and-merging) describes both.
