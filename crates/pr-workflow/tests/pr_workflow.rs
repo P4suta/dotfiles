@@ -4331,6 +4331,8 @@ fn only_complete_release_notes_exempt_live_pr_text_from_the_provenance_check() -
         (format!("{notes}\nAI-assisted."), false),
         (format!("{OPEN}\n{MARK}"), false),
         (format!("{OPEN}\n{MARK}\n{notes}"), false),
+        (format!("> {OPEN}\n\nAI-assisted.\n\n{CLOSE}"), false),
+        (format!("{OPEN}\n\nAI-assisted.\n\n- {CLOSE}"), false),
         (format!("```\n{OPEN}\n```\n{MARK}\n{CLOSE}"), false),
     ] {
         let fixture = Fixture::new(BODY)?;

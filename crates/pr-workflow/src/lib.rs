@@ -1183,7 +1183,9 @@ fn live_provenance_text(body: &str) -> Cow<'_, str> {
     let mut markers = pulldown_cmark::Parser::new(body)
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            if !matches!(event, Event::Html(_)) {
+            if !matches!(event, Event::Html(_))
+                || (range.start > 0 && !body[..range.start].ends_with('\n'))
+            {
                 return None;
             }
             let line = body.get(range.clone())?.trim_end_matches(['\r', '\n']);
