@@ -1,7 +1,7 @@
 {
-  "revision": "f06833b1d9efb5fe75257aadc185278e477b27efd82d341e9e163fb0996fd1f4",
+  "revision": "9cb69fa0f01990fcb3f59c99411fc7df2efadfbebd95c993d8a0a23db6a0fe36",
   "outcome": "implemented",
-  "reason": "Let a requested change in a personal non-fork repository authorize its replies, thread resolution, commits, pushes, and merge.\nKeep a separate request for manual review triggers and other people's repositories.\nPreserve automatic incremental reviews, truthful review completion, required checks, supported findings, and explicit holds.",
+  "reason": "A later approval can hide a finding in an earlier review of the same commit.\nCheck all review bodies and preserve human edits when removing a generated summary.",
   "evidence": [
     "docs/adr/merge-after-coderabbit-review-limits.md",
     "docs/adr/honor-explicit-merges-during-optional-review-pauses.md",
