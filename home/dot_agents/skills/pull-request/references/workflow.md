@@ -12,7 +12,7 @@ The destination's live owner login and numeric ID must match the policy.
 Personal forks follow upstream contribution rules, and collaborator permissions never make a repository personal.
 
 ```console
-pr-workflow start --repo P4suta/project --issue 23
+pr-workflow start --repo 34dipity/project --issue 23
 pr-workflow start --repo upstream/project
 ```
 
@@ -20,9 +20,9 @@ pr-workflow start --repo upstream/project
 `issue check`, `create`, and `edit` refuse an empty or unfinished document, and for a personal non-fork destination a title or body that fails the prose checker.
 
 ```console
-pr-workflow issue check --repo P4suta/project --title "Keep edits" --body-file issue.md
-pr-workflow issue create --repo P4suta/project --title "Keep edits" --body-file issue.md
-pr-workflow issue edit --repo P4suta/project --number 23 --title "Keep edits" --body-file issue.md
+pr-workflow issue check --repo 34dipity/project --title "Keep edits" --body-file issue.md
+pr-workflow issue create --repo 34dipity/project --title "Keep edits" --body-file issue.md
+pr-workflow issue edit --repo 34dipity/project --number 23 --title "Keep edits" --body-file issue.md
 ```
 
 For personal non-fork repositories, pass `--issue NUMBER` to create, edit, ready, and live checks, and put `Closes #NUMBER.` or another GitHub closing reference in the PR body.
