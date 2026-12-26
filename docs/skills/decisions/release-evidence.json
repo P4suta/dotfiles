@@ -1,7 +1,7 @@
 {
-  "revision": "2edce60d3bfddcc3f95a81d19b2dc61eca389e71023b81efe4b5962e881cdf25",
-  "outcome": "keep",
-  "reason": "Prose cut to the minimum without changing the skill's instructions.",
+  "revision": "ca957dbe8348109b5500cc16011cbceada90e6fb1f638ef7198ca64ad789e4ce",
+  "outcome": "implemented",
+  "reason": "A release check ran only a subset of the tests that could block installation on Windows. Installing the candidate archive with the usual test settings covers the tests the installer selects on each supported platform.",
   "evidence": [
     "home/dot_agents/skills/release-evidence/SKILL.md"
   ],

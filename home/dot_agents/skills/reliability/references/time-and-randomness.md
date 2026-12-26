@@ -38,3 +38,7 @@ Combine stable regression seeds with generated exploration.
 Keep cryptographic production randomness apart from deterministic test fixtures.
 Define a stable tie-breaker for equally ranked items.
 Rely on hash-map order, directory enumeration, randomized test order, or a race winner only when the API permits every resulting outcome.
+
+Parallel workers can generate identical temporary filenames when the test framework gives them the same seed.
+Give each worker a private temporary directory before it generates any names.
+Run two workers with the same seed and check that removing one file leaves the other worker's file intact.

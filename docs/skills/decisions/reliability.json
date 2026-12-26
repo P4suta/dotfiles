@@ -1,7 +1,7 @@
 {
-  "revision": "d364f78f05efd4e3897be9e6e8e6637be9c40f71fbf9ca409082685daa3c1998",
+  "revision": "0934fe078d94b9f258f4b3b11ef8d685656a09a5172189657e403c824008edc0",
   "outcome": "implemented",
-  "reason": "Name the code page of Windows and the address space of a Mac as hidden inputs of a test. Two of 202 test files failed with the code pages 1252 and 932 and passed with 65001. On macOS 27.3 with Apple silicon, `ulimit -v` refused a limit of 256 GiB and accepted one of 512 GiB.",
+  "reason": "A framework gave parallel test processes the same seed, so they chose the same temporary filename. A directory per worker keeps one process from removing the file of another without giving up a reproducible seed.",
   "evidence": [
     "home/dot_agents/skills/reliability/SKILL.md",
     "home/dot_agents/skills/reliability/references/time-and-randomness.md",
