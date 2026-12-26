@@ -3202,7 +3202,7 @@ fn sync_stack_at(target: &Target, selector: &str, branch: &str) -> Result<public
     let lease = Lease::acquire()?;
     gh_stack(target, Some(&lease), &["checkout", selector])?;
     gh_stack(target, Some(&lease), &["sync"])?;
-    publication::Restacked::capture(target, lease, branch)
+    publication::Restacked::capture(target, lease, Some(branch))
 }
 
 /// Merges the stack up to `top` once every PR in it can merge.
@@ -3290,11 +3290,7 @@ fn merge_stack(
     let mut carry = BTreeMap::new();
     'restart: loop {
         let open = open_prs(target)?;
-        let Some(top_head) = open
-            .iter()
-            .find(|pr| pr.number == top)
-            .map(|pr| pr.head_ref_name.clone())
-        else {
+        let Some(top_pr) = open.iter().find(|pr| pr.number == top) else {
             let view = merge_view(target, top)?;
             if view.state == "MERGED" {
                 println!("#{top} and the PRs below it are merged");
@@ -3302,7 +3298,7 @@ fn merge_stack(
             }
             return Err(stop_refusal(target, top, Stop::Closed, true, &view).into());
         };
-        let (numbers, trunk) = chain(&open, &top_head);
+        let (numbers, trunk) = chain(&open, &top_pr.head_ref_name);
         let requirements = github.branch_requirements(target, &trunk)?;
         let mut observed = Vec::new();
         let mut assessments = BTreeMap::new();
@@ -3330,7 +3326,7 @@ fn merge_stack(
                 }
             }
             let selector = format!("{GITHUB}/{}/pull/{top}", target.repo);
-            let restacked = sync_stack_at(target, &selector, &top_head)?;
+            let restacked = sync_stack_at(target, &selector, &top_pr.head_ref_name)?;
             restacked.require_published(target).inspect_err(|_| {
                 let result =
                     carry_unpublished(github, target, &trunk, &open, observed, &assessments);
@@ -3691,22 +3687,23 @@ fn stack(action: StackAction, rerun: &str) -> Result<()> {
         } => {
             target.conventional_required()?;
             require_checkout(&target)?;
-            let rebase = || {
-                let lease = Lease::acquire()?;
-                let mut args = vec!["rebase"];
-                if resume {
-                    args.push("--continue");
-                }
-                if abort {
-                    args.push("--abort");
-                }
-                gh_stack(&target, Some(&lease), &args)
-            };
             if abort {
-                rebase()?;
+                gh_stack(&target, Some(&Lease::acquire()?), &["rebase", "--abort"])?;
             } else {
-                restack(&target, rebase)?;
-                publication::push(&target, &[])?;
+                let restacked = restack(&target, || {
+                    let lease = Lease::acquire()?;
+                    let branch = git_output(&["branch", "--show-current"])?;
+                    let branch = branch.trim();
+                    let mut args = vec!["rebase"];
+                    if resume {
+                        args.push("--continue");
+                    }
+                    gh_stack(&target, Some(&lease), &args)?;
+                    let selected = (!branch.is_empty()).then_some(branch);
+                    publication::Restacked::capture(&target, lease, selected)
+                })?;
+                publication::publish(&target, &restacked, &[])?;
+                drop(restacked);
                 sync_stack(&target)?;
             }
         }

@@ -10205,6 +10205,25 @@ fn mirror_of(scope: &std::path::Path, checkout: &std::path::Path) -> Result<Path
 }
 
 #[test]
+fn stack_rebase_never_publishes_another_checkout() -> Result<()> {
+    let fixture = Fixture::new(BODY)?;
+    let scope = fixture.directory.path();
+    let (checkout, lease) = fixture.stack_checkout("https://github.com/34dipity/project.git")?;
+    scoped_git(&checkout, scope, &["branch", "other"]);
+    let heads = rebased_heads(&checkout, scope)?;
+    let output = fixture
+        .stack_command(&checkout, &lease, &["rebase"])?
+        .env("GH_STACK_FIXTURE_REWRITE", rewrites(&heads))
+        .env("GH_STACK_FIXTURE_SWITCH_AFTER_REBASE", "other")
+        .output()?;
+    assert!(!fixture.stack_log().contains("gh-stack push "));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("checkout changed"));
+    assert!(!lease.exists());
+    Ok(())
+}
+
+#[test]
 fn stack_sync_never_accepts_the_publication_of_a_different_stack() -> Result<()> {
     let fixture = Fixture::new(BODY)?;
     let scope = fixture.directory.path();

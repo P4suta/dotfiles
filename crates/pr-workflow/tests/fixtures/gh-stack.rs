@@ -33,7 +33,13 @@ fn main() -> Result<(), Failure> {
         std::process::exit(code.parse()?);
     }
     match args.first().map(String::as_str) {
-        Some("rebase") => restack().map(drop),
+        Some("rebase") => {
+            restack()?;
+            if let Ok(branch) = std::env::var("GH_STACK_FIXTURE_SWITCH_AFTER_REBASE") {
+                git(&["switch", "--quiet", &branch])?;
+            }
+            Ok(())
+        }
         Some("sync") => sync(),
         Some("push") => push(),
         Some("view") => view(),

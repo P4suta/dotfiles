@@ -223,16 +223,16 @@ fn refuse(
 }
 
 pub(super) struct Restacked {
-    _lease: Lease,
+    lease: Lease,
     members: Vec<Member>,
     urls: String,
 }
 
 impl Restacked {
-    pub(super) fn capture(target: &Target, lease: Lease, branch: &str) -> Result<Self> {
+    pub(super) fn capture(target: &Target, lease: Lease, branch: Option<&str>) -> Result<Self> {
         Ok(Self {
-            _lease: lease,
-            members: active_members(target, Some(branch))?,
+            lease,
+            members: active_members(target, branch)?,
             urls: push_urls()?,
         })
     }
@@ -301,10 +301,13 @@ fn push_one(target: &Target, lease: &Lease, url: &str) -> Result<()> {
 /// A lagging member comes after foreign commits, because the sync that restacks it would push over them.
 pub(super) fn push(target: &Target, expected: &[String]) -> Result<()> {
     require_checkout(target)?;
-    let lease = Lease::acquire()?;
-    let members = active_members(target, None)?;
+    let stack = Restacked::capture(target, Lease::acquire()?, None)?;
+    publish(target, &stack, expected)
+}
+
+pub(super) fn publish(target: &Target, stack: &Restacked, expected: &[String]) -> Result<()> {
     ensure!(
-        expected.is_empty() || expected == expected_heads(&members),
+        expected.is_empty() || expected == expected_heads(&stack.members),
         "the stack heads changed since the refused push; inspect the current stack before publishing it"
     );
     let mut transaction = super::Tool::Git
@@ -313,7 +316,7 @@ pub(super) fn push(target: &Target, expected: &[String]) -> Result<()> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let result = push_locked(target, &lease, &members, &mut transaction);
+    let result = push_locked(target, stack, &mut transaction);
     let status = transaction.wait()?;
     ensure!(
         status.success(),
@@ -324,12 +327,8 @@ pub(super) fn push(target: &Target, expected: &[String]) -> Result<()> {
 
 /// gh-stack pushes names, so hold their Git locks from the restack check through readback.
 /// Waiting for Git closes its input and aborts the transaction without updating any reference.
-fn push_locked(
-    target: &Target,
-    lease: &Lease,
-    members: &[Member],
-    transaction: &mut Child,
-) -> Result<()> {
+fn push_locked(target: &Target, stack: &Restacked, transaction: &mut Child) -> Result<()> {
+    let members = stack.members.as_slice();
     let input = transaction.stdin.as_mut().context("open Git transaction")?;
     input.write_all(b"start\0")?;
     for member in members {
@@ -355,14 +354,14 @@ fn push_locked(
     );
     let lagging = |member: &Member| member.needs_rebase.then(|| member.name.clone());
     let unstacked: Vec<_> = members.iter().filter_map(lagging).collect();
-    let urls = push_urls()?;
-    let pending = refuse(target, members, &urls, drops_foreign_commits)?;
+    ensure!(stack.urls == push_urls()?, "the push destinations changed");
+    let pending = refuse(target, members, &stack.urls, drops_foreign_commits)?;
     let sync = ["pr-workflow", "stack", "sync", "--repo", &target.repo];
     require_none(&unstacked, UNSTACKED, command(&sync))?;
     let pushed = pending
         .iter()
-        .try_for_each(|url| push_one(target, lease, url));
-    refuse(target, members, &urls, unpublished)?;
+        .try_for_each(|url| push_one(target, &stack.lease, url));
+    refuse(target, members, &stack.urls, unpublished)?;
     pushed
 }
 
