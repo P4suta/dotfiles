@@ -655,7 +655,7 @@
     {"mode":"0644","path":".config/systemd/user/dotfiles-desktop-refresh.timer","sha256":"da19102a01b2a8d7fb8b61e779a2b5aee045acaa27d9cf2218e09fce137b2f42","type":"file"},
     {"mode":"0644","path":".config/systemd/user/session-reaper.service","sha256":"2dfcd9c5a1526f56eb86240472b0cff6ba570ec387ff3aa50e7f43f2cf7b1f0d","type":"file"},
     {"mode":"0644","path":".config/systemd/user/session-reaper.timer","sha256":"d5ddf8d0d84a668f8f3d5b747b12927216ba42540333500e7116df732dcc67a1","type":"file"},
-    {"mode":"0644","path":".config/systemd/user/storage-scout.service","sha256":"fe7cbb296efab16e6ba6ff859cb94507901f77376671aaf327d33a96762f022a","type":"file"},
+    {"mode":"0644","path":".config/systemd/user/storage-scout.service","sha256":"9fa0e3e7468392f5ac2047f84795841cb703c88aa525d4d3d96bc0393f5fcb5b","type":"file"},
     {"mode":"0644","path":".config/systemd/user/tools-upgrade.service","sha256":"180c1aaf0f1ee6b942a46e12ae20032864dfd40ecb99ca459c4fa2f20595b229","type":"file"},
     {"mode":"0644","path":".config/systemd/user/tools-upgrade.timer","sha256":"feda73d9bc1dea32817123b31f60c243945ef1c897a80a5207511e2faedeb038","type":"file"},
     {"mode":"0644","path":".config/xdg-terminals.list","sha256":"8f9d3919b701bcf5a6e59d6e87d79ecc9b5ac982cb1ab52dd978592b3c9e3816","type":"file"},
