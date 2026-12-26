@@ -83,6 +83,7 @@ use prose::prose_rules::standard_applies;
 use pulldown_cmark::{Event, Tag, TagEnd};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -1172,7 +1173,46 @@ fn failure(error: &anyhow::Error, name: &str, rerun: &str) -> Refusal {
     .evidence(format!("command: {rerun}"))
 }
 
+/// Keep line numbers stable and check ambiguous or incomplete delimiters as ordinary text.
+fn live_provenance_text(body: &str) -> Cow<'_, str> {
+    const OPEN: &str = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->";
+    const CLOSE: &str = "<!-- end of auto-generated comment: release notes by coderabbit.ai -->";
+    if !body.contains(OPEN) {
+        return body.into();
+    }
+    let mut markers = pulldown_cmark::Parser::new(body)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            if !matches!(event, Event::Html(_)) {
+                return None;
+            }
+            let line = body.get(range.clone())?.trim_end_matches(['\r', '\n']);
+            matches!(line, OPEN | CLOSE).then_some((line, range))
+        });
+    let (Some((OPEN, start)), Some((CLOSE, end)), None) =
+        (markers.next(), markers.next(), markers.next())
+    else {
+        return body.into();
+    };
+    let notes = start.start..end.end;
+    let mut text = body.to_owned();
+    text.replace_range(
+        notes.clone(),
+        &"\n".repeat(body[notes].matches('\n').count()),
+    );
+    text.into()
+}
+
 pub(crate) fn validate(target: &Target, title: String, body: String) -> Result<ValidatedDocument> {
+    validate_pr(target, title, body, |text| Cow::Borrowed(text))
+}
+
+fn validate_pr(
+    target: &Target,
+    title: String,
+    body: String,
+    provenance_text: fn(&str) -> Cow<'_, str>,
+) -> Result<ValidatedDocument> {
     let required = target.conventional_required()?;
     let title_refusal = |cause: &str| {
         Refusal::new("pr.title", cause, recheck(target, None)).evidence(format!("title: {title:?}"))
@@ -1192,7 +1232,9 @@ pub(crate) fn validate(target: &Target, title: String, body: String) -> Result<V
     let projected = platform::contribution::project(Some(&target.repo), &body)?;
     refuse_attribution("body", &projected, || recheck(target, Some(&title)))?;
     refuse_provenance("title", &title, || recheck(target, None))?;
-    refuse_provenance("body", &projected, || recheck(target, Some(&title)))?;
+    refuse_provenance("body", &provenance_text(&projected), || {
+        recheck(target, Some(&title))
+    })?;
     refuse_local_evidence(&body, || recheck(target, Some(&title)))?;
     let body_refusal = |cause: &str, evidence: String| {
         Refusal::new("pr.body", cause, recheck(target, Some(&title))).evidence(evidence)
@@ -2228,7 +2270,7 @@ fn check_live(target: &Target, pr: u64, r#final: bool, rerun: &str) -> Result<()
     let live = live_document(&github, target, pr)?;
     let checked = review_policy::live_binding(&github, target, pr, &live.body, &live)?;
     review_policy::remember(&checked, target, &github, pr)?;
-    let document = validate(target, live.title, live.body)?;
+    let document = validate_pr(target, live.title, live.body, live_provenance_text)?;
     let destination = destination(&github, &target.repo)?;
     written_to_standard(destination, PULL_REQUEST, &document)?;
     require_issue(
@@ -2434,7 +2476,7 @@ fn make_ready(
     );
     let reviewed = review_policy::live_binding(github, target, pr, &body, &live)?;
     review_policy::admit_ready(&reviewed, target, github, pr)?;
-    let document = validate(target, title, body)?;
+    let document = validate_pr(target, title, body, live_provenance_text)?;
     let destination = destination(github, &target.repo)?;
     let issue = inspect_issue(
         github,
